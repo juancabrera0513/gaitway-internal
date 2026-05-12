@@ -47,11 +47,14 @@ const navItems = [
   },
 ];
 
-function Sidebar() {
+function Sidebar({ isOpen = false, onNavigate }) {
   return (
-    <aside className="sidebar">
+    <aside className={isOpen ? "sidebar sidebar--open" : "sidebar"}>
       <div className="sidebar__brand">
-        <div className="sidebar__logo">G</div>
+        <div className="sidebar__logo sidebar__logo--image">
+          <img src="/gaitway-logo.png" alt="GaitWay logo" />
+        </div>
+
         <div>
           <p className="sidebar__title">GaitWay</p>
           <p className="sidebar__subtitle">Internal System</p>
@@ -66,8 +69,11 @@ function Sidebar() {
             <NavLink
               key={item.to}
               to={item.to}
+              onClick={onNavigate}
               className={({ isActive }) =>
-                isActive ? "sidebar__link sidebar__link--active" : "sidebar__link"
+                isActive
+                  ? "sidebar__link sidebar__link--active"
+                  : "sidebar__link"
               }
             >
               <Icon size={18} />

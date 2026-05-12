@@ -3,7 +3,7 @@ function Topbar() {
     <header className="topbar">
       <div>
         <p className="topbar__eyebrow">Internal Operations</p>
-        <h1 className="topbar__title">Attendance & Grant Reporting</h1>
+        <h1 className="topbar__title">Attendance & Service Reporting</h1>
       </div>
 
       <div className="topbar__user">

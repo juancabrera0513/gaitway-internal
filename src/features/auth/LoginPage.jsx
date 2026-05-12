@@ -1,37 +1,72 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { Navigate, useLocation } from "react-router-dom";
 import { supabase } from "../../lib/supabaseClient";
+import { useAuth } from "../../context/AuthContext";
 import Button from "../../components/ui/Button";
 import Input from "../../components/ui/Input";
 import Card from "../../components/ui/Card";
 
 function LoginPage() {
+  const { isAuthenticated, loading } = useAuth();
+  const location = useLocation();
+
+  const from = location.state?.from?.pathname || "/dashboard";
+
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [formError, setFormError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    document.title = "Sign In | GaitWay Internal";
+  }, []);
 
   async function handleLogin(event) {
     event.preventDefault();
 
-    const { error } = await supabase.auth.signInWithPassword({
-      email,
+    setFormError("");
+    setSubmitting(true);
+
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email: email.trim(),
       password,
     });
 
     if (error) {
-      alert(error.message);
+      setFormError(error.message);
+      setSubmitting(false);
       return;
     }
 
-    window.location.href = "/dashboard";
+    if (!data.session) {
+      setFormError("Login succeeded, but no session was returned.");
+      setSubmitting(false);
+      return;
+    }
+
+    window.location.href = from;
+  }
+
+  if (!loading && isAuthenticated) {
+    return <Navigate to="/dashboard" replace />;
   }
 
   return (
     <div className="auth-page">
       <Card className="auth-card">
-        <p className="eyebrow">GaitWay Internal</p>
-        <h1>Sign in</h1>
+        <div className="auth-brand">
+          <div className="auth-logo">G</div>
+          <div>
+            <p className="eyebrow">GaitWay Internal</p>
+            <h1>Sign in</h1>
+          </div>
+        </div>
+
         <p className="muted">
-          Access the internal attendance and grant reporting system.
+          Access the internal attendance, scheduling, and reporting system.
         </p>
+
+        {formError && <div className="form-error">{formError}</div>}
 
         <form onSubmit={handleLogin} className="auth-form">
           <Input
@@ -52,8 +87,8 @@ function LoginPage() {
             required
           />
 
-          <Button type="submit" className="full-width">
-            Sign In
+          <Button type="submit" disabled={submitting}>
+            {submitting ? "Signing in..." : "Sign in"}
           </Button>
         </form>
       </Card>

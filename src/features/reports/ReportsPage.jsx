@@ -1,43 +1,1112 @@
+import { useEffect, useMemo, useState } from "react";
+import { Download, RefreshCcw } from "lucide-react";
+import * as XLSX from "xlsx";
+import { supabase } from "../../lib/supabaseClient";
+import { autoMarkAbsencesForEndedShifts } from "../../lib/attendanceAutomation";
 import Card from "../../components/ui/Card";
 import Button from "../../components/ui/Button";
 import Input from "../../components/ui/Input";
 import Select from "../../components/ui/Select";
+import Badge from "../../components/ui/Badge";
+
+const reportTabs = [
+  { id: "daily", label: "Daily" },
+  { id: "weekly", label: "Weekly" },
+  { id: "monthly", label: "Monthly" },
+  { id: "grant", label: "Grant Export" },
+  { id: "happy", label: "Happy Scores" },
+];
 
 function ReportsPage() {
-  return (
-    <div className="page">
-      <div className="page__header">
-        <div>
-          <p className="eyebrow">Grant Reporting</p>
-          <h2>Reports</h2>
+  const [activeTab, setActiveTab] = useState("daily");
+  const [attendanceRows, setAttendanceRows] = useState([]);
+  const [serviceRows, setServiceRows] = useState([]);
+  const [programs, setPrograms] = useState([]);
+  const [serviceCategories, setServiceCategories] = useState([]);
+
+  const [selectedDate, setSelectedDate] = useState(todayDateString());
+  const [weekStart, setWeekStart] = useState(getStartOfWeek(todayDateString()));
+  const [monthValue, setMonthValue] = useState(todayDateString().slice(0, 7));
+
+  const [grantStartDate, setGrantStartDate] = useState("");
+  const [grantEndDate, setGrantEndDate] = useState("");
+  const [programFilter, setProgramFilter] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState("");
+
+  const [happyRange, setHappyRange] = useState("weekly");
+  const [happyDate, setHappyDate] = useState(todayDateString());
+  const [happyWeekStart, setHappyWeekStart] = useState(
+    getStartOfWeek(todayDateString())
+  );
+  const [happyMonthValue, setHappyMonthValue] = useState(
+    todayDateString().slice(0, 7)
+  );
+  const [happyProgramFilter, setHappyProgramFilter] = useState("");
+
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    document.title = "Reports | GaitWay Internal";
+    initReports();
+  }, []);
+
+  async function initReports() {
+    setLoading(true);
+    await autoMarkAbsencesForEndedShifts();
+    await loadData();
+    setLoading(false);
+  }
+
+  async function loadData() {
+    const [
+      attendanceResult,
+      serviceHoursResult,
+      programsResult,
+      categoriesResult,
+    ] = await Promise.all([
+      supabase
+        .from("attendance_records")
+        .select(
+          `
+          id,
+          participant_id,
+          scheduled_shift_id,
+          attendance_date,
+          clock_in_at,
+          clock_out_at,
+          happy_score_in,
+          happy_score_out,
+          status,
+          manually_adjusted,
+          participants (
+            participant_code,
+            first_name,
+            last_name,
+            age,
+            zip_code,
+            programs (
+              id,
+              name
+            )
+          ),
+          scheduled_shifts (
+            title,
+            shift_date,
+            start_time,
+            end_time,
+            staff_members (
+              full_name
+            )
+          ),
+          attendance_service_hours (
+            id,
+            service_date,
+            start_at,
+            end_at,
+            hours,
+            service_categories (
+              id,
+              name
+            ),
+            lesson_topics (
+              id,
+              name
+            ),
+            staff_members (
+              id,
+              full_name
+            )
+          )
+        `
+        )
+        .order("attendance_date", { ascending: false }),
+
+      supabase
+        .from("attendance_service_hours")
+        .select(
+          `
+          id,
+          attendance_record_id,
+          scheduled_service_block_id,
+          service_date,
+          start_at,
+          end_at,
+          hours,
+          notes,
+          service_categories (
+            id,
+            name
+          ),
+          lesson_topics (
+            id,
+            name
+          ),
+          staff_members (
+            id,
+            full_name
+          ),
+          attendance_records (
+            id,
+            participant_id,
+            scheduled_shift_id,
+            attendance_date,
+            clock_in_at,
+            clock_out_at,
+            happy_score_in,
+            happy_score_out,
+            status,
+            manually_adjusted,
+            participants (
+              participant_code,
+              first_name,
+              last_name,
+              age,
+              zip_code,
+              programs (
+                id,
+                name
+              )
+            ),
+            scheduled_shifts (
+              title,
+              shift_date,
+              start_time,
+              end_time
+            )
+          )
+        `
+        )
+        .order("service_date", { ascending: false })
+        .order("start_at", { ascending: false }),
+
+      supabase
+        .from("programs")
+        .select("id, name")
+        .eq("is_active", true)
+        .order("name", { ascending: true }),
+
+      supabase
+        .from("service_categories")
+        .select("id, name")
+        .eq("is_active", true)
+        .order("name", { ascending: true }),
+    ]);
+
+    if (attendanceResult.error) {
+      console.error("Error loading attendance rows:", attendanceResult.error);
+      alert(attendanceResult.error.message);
+    } else {
+      setAttendanceRows(attendanceResult.data || []);
+    }
+
+    if (serviceHoursResult.error) {
+      console.error("Error loading service hour rows:", serviceHoursResult.error);
+      alert(serviceHoursResult.error.message);
+    } else {
+      setServiceRows(serviceHoursResult.data || []);
+    }
+
+    if (programsResult.error) {
+      console.error("Error loading programs:", programsResult.error);
+    } else {
+      setPrograms(programsResult.data || []);
+    }
+
+    if (categoriesResult.error) {
+      console.error("Error loading service categories:", categoriesResult.error);
+    } else {
+      setServiceCategories(categoriesResult.data || []);
+    }
+  }
+
+  async function refreshReports() {
+    setLoading(true);
+    await autoMarkAbsencesForEndedShifts();
+    await loadData();
+    setLoading(false);
+  }
+
+  const dailyRows = useMemo(() => {
+    return attendanceRows.filter((row) => row.attendance_date === selectedDate);
+  }, [attendanceRows, selectedDate]);
+
+  const weeklyRange = useMemo(() => {
+    const start = parseLocalDate(weekStart);
+    const end = new Date(start);
+    end.setDate(start.getDate() + 6);
+
+    return {
+      start: toLocalDateString(start),
+      end: toLocalDateString(end),
+    };
+  }, [weekStart]);
+
+  const weeklyRows = useMemo(() => {
+    return attendanceRows.filter(
+      (row) =>
+        row.attendance_date >= weeklyRange.start &&
+        row.attendance_date <= weeklyRange.end
+    );
+  }, [attendanceRows, weeklyRange]);
+
+  const monthlyRange = useMemo(() => {
+    const [year, month] = monthValue.split("-").map(Number);
+    const start = new Date(year, month - 1, 1);
+    const end = new Date(year, month, 0);
+
+    return {
+      start: toLocalDateString(start),
+      end: toLocalDateString(end),
+    };
+  }, [monthValue]);
+
+  const monthlyRows = useMemo(() => {
+    return attendanceRows.filter(
+      (row) =>
+        row.attendance_date >= monthlyRange.start &&
+        row.attendance_date <= monthlyRange.end
+    );
+  }, [attendanceRows, monthlyRange]);
+
+  const happyDateRange = useMemo(() => {
+    if (happyRange === "daily") {
+      return {
+        label: formatDate(happyDate),
+        start: happyDate,
+        end: happyDate,
+      };
+    }
+
+    if (happyRange === "weekly") {
+      const start = parseLocalDate(happyWeekStart);
+      const end = new Date(start);
+      end.setDate(start.getDate() + 6);
+
+      return {
+        label: `${formatDate(toLocalDateString(start))} - ${formatDate(
+          toLocalDateString(end)
+        )}`,
+        start: toLocalDateString(start),
+        end: toLocalDateString(end),
+      };
+    }
+
+    const [year, month] = happyMonthValue.split("-").map(Number);
+    const start = new Date(year, month - 1, 1);
+    const end = new Date(year, month, 0);
+
+    return {
+      label: `${formatDate(toLocalDateString(start))} - ${formatDate(
+        toLocalDateString(end)
+      )}`,
+      start: toLocalDateString(start),
+      end: toLocalDateString(end),
+    };
+  }, [happyRange, happyDate, happyWeekStart, happyMonthValue]);
+
+  const happyRows = useMemo(() => {
+    return attendanceRows.filter((row) => {
+      const matchesDate =
+        row.attendance_date >= happyDateRange.start &&
+        row.attendance_date <= happyDateRange.end;
+
+      const matchesProgram =
+        !happyProgramFilter ||
+        row.participants?.programs?.id === happyProgramFilter;
+
+      const hasHappyScore =
+        typeof row.happy_score_in === "number" ||
+        typeof row.happy_score_out === "number";
+
+      return matchesDate && matchesProgram && hasHappyScore;
+    });
+  }, [attendanceRows, happyDateRange, happyProgramFilter]);
+
+  const happySummary = useMemo(() => {
+    return buildHappyScoreSummary(happyRows);
+  }, [happyRows]);
+
+  const happyParticipantComparison = useMemo(() => {
+    return buildHappyParticipantComparison(happyRows);
+  }, [happyRows]);
+
+  const normalizedGrantRows = useMemo(() => {
+    return serviceRows.map((row) => {
+      const attendance = row.attendance_records;
+      const participant = attendance?.participants;
+      const program = participant?.programs;
+      const category = row.service_categories;
+      const topic = row.lesson_topics;
+      const staff = row.staff_members;
+
+      return {
+        id: row.id,
+        attendance_record_id: row.attendance_record_id,
+        client_id: participant?.participant_code || "",
+        participant_name: `${participant?.first_name || ""} ${
+          participant?.last_name || ""
+        }`.trim(),
+        age: participant?.age || "",
+        zip_code: participant?.zip_code || "",
+        program_id: program?.id || "",
+        program: program?.name || "",
+        schedule_title: attendance?.scheduled_shifts?.title || "",
+        date_of_lesson: row.service_date,
+        start_at: row.start_at,
+        end_at: row.end_at,
+        service_category_id: category?.id || "",
+        service_category: category?.name || "Uncategorized",
+        lesson_topic_id: topic?.id || "",
+        lesson_topic: topic?.name || "",
+        gaitway_mentor_coach: staff?.full_name || "",
+        lesson_hours_units: Number(row.hours || 0),
+        attendance_status: attendance?.status || "",
+        happy_score_in: attendance?.happy_score_in,
+        happy_score_out: attendance?.happy_score_out,
+        notes: row.notes || "",
+      };
+    });
+  }, [serviceRows]);
+
+  const filteredGrantRows = useMemo(() => {
+    return normalizedGrantRows.filter((row) => {
+      const matchesStart =
+        !grantStartDate || row.date_of_lesson >= grantStartDate;
+
+      const matchesEnd = !grantEndDate || row.date_of_lesson <= grantEndDate;
+
+      const matchesProgram = !programFilter || row.program_id === programFilter;
+
+      const matchesCategory =
+        !categoryFilter || row.service_category_id === categoryFilter;
+
+      return matchesStart && matchesEnd && matchesProgram && matchesCategory;
+    });
+  }, [
+    normalizedGrantRows,
+    grantStartDate,
+    grantEndDate,
+    programFilter,
+    categoryFilter,
+  ]);
+
+  const dailySummary = useMemo(() => buildSummary(dailyRows), [dailyRows]);
+  const weeklySummary = useMemo(() => buildSummary(weeklyRows), [weeklyRows]);
+  const monthlySummary = useMemo(() => buildSummary(monthlyRows), [monthlyRows]);
+
+  const dailyServiceSummary = useMemo(
+    () => buildServiceCategorySummary(dailyRows),
+    [dailyRows]
+  );
+
+  const weeklyServiceSummary = useMemo(
+    () => buildServiceCategorySummary(weeklyRows),
+    [weeklyRows]
+  );
+
+  const monthlyServiceSummary = useMemo(
+    () => buildServiceCategorySummary(monthlyRows),
+    [monthlyRows]
+  );
+
+  const grantSummary = useMemo(() => {
+    const totalHours = filteredGrantRows.reduce(
+      (sum, row) => sum + Number(row.lesson_hours_units || 0),
+      0
+    );
+
+    const categoryMap = new Map();
+
+    filteredGrantRows.forEach((row) => {
+      const categoryKey = row.service_category_id || "uncategorized";
+
+      if (!categoryMap.has(categoryKey)) {
+        categoryMap.set(categoryKey, {
+          id: categoryKey,
+          name: row.service_category || "Uncategorized",
+          hours: 0,
+        });
+      }
+
+      categoryMap.get(categoryKey).hours += Number(row.lesson_hours_units || 0);
+    });
+
+    return {
+      totalRows: filteredGrantRows.length,
+      totalHours: roundHours(totalHours),
+      categories: Array.from(categoryMap.values()).sort(
+        (a, b) => b.hours - a.hours
+      ),
+    };
+  }, [filteredGrantRows]);
+
+  function getReportableServiceHours(row) {
+    const serviceRowsForRecord = row.attendance_service_hours || [];
+
+    return serviceRowsForRecord.reduce((total, serviceRow) => {
+      return total + Number(serviceRow.hours || 0);
+    }, 0);
+  }
+
+  function buildSummary(rows) {
+    const totalRows = rows.length;
+    const present = rows.filter((row) => row.status === "present").length;
+    const late = rows.filter((row) => row.status === "late").length;
+    const absent = rows.filter((row) => row.status === "absent").length;
+    const makeUp = rows.filter((row) => row.status === "make_up").length;
+    const excused = rows.filter((row) => row.status === "excused").length;
+
+    const completedRows = rows.filter(
+      (row) => row.clock_in_at && row.clock_out_at
+    );
+
+    const totalAttendanceHours = completedRows.reduce((sum, row) => {
+      return sum + calculateHours(row.clock_in_at, row.clock_out_at);
+    }, 0);
+
+    const totalServiceHours = rows.reduce((sum, row) => {
+      return sum + getReportableServiceHours(row);
+    }, 0);
+
+    const happyScoresIn = rows
+      .map((row) => row.happy_score_in)
+      .filter((score) => typeof score === "number");
+
+    const happyScoresOut = rows
+      .map((row) => row.happy_score_out)
+      .filter((score) => typeof score === "number");
+
+    return {
+      totalRows,
+      present,
+      late,
+      absent,
+      makeUp,
+      excused,
+      totalAttendanceHours: roundHours(totalAttendanceHours),
+      totalServiceHours: roundHours(totalServiceHours),
+      avgHappyIn: average(happyScoresIn),
+      avgHappyOut: average(happyScoresOut),
+    };
+  }
+
+  function buildHappyScoreSummary(rows) {
+    const completeScoreRows = rows.filter(
+      (row) =>
+        typeof row.happy_score_in === "number" &&
+        typeof row.happy_score_out === "number"
+    );
+
+    const scoreInValues = rows
+      .map((row) => row.happy_score_in)
+      .filter((score) => typeof score === "number");
+
+    const scoreOutValues = rows
+      .map((row) => row.happy_score_out)
+      .filter((score) => typeof score === "number");
+
+    const changeValues = completeScoreRows.map(
+      (row) => Number(row.happy_score_out) - Number(row.happy_score_in)
+    );
+
+    const improved = changeValues.filter((value) => value > 0).length;
+    const declined = changeValues.filter((value) => value < 0).length;
+    const unchanged = changeValues.filter((value) => value === 0).length;
+
+    return {
+      scoreRecords: rows.length,
+      completeScoreRecords: completeScoreRows.length,
+      avgHappyIn: average(scoreInValues),
+      avgHappyOut: average(scoreOutValues),
+      avgChange: changeValues.length ? average(changeValues) : "-",
+      improved,
+      declined,
+      unchanged,
+    };
+  }
+
+  function buildHappyParticipantComparison(rows) {
+    const participantMap = new Map();
+
+    rows.forEach((row) => {
+      const participantId =
+        row.participant_id || row.participants?.participant_code || row.id;
+
+      const participantName = `${row.participants?.first_name || ""} ${
+        row.participants?.last_name || ""
+      }`.trim();
+
+      if (!participantMap.has(participantId)) {
+        participantMap.set(participantId, {
+          id: participantId,
+          clientId: row.participants?.participant_code || "",
+          participantName,
+          program: row.participants?.programs?.name || "",
+          records: 0,
+          scoreInValues: [],
+          scoreOutValues: [],
+          changeValues: [],
+        });
+      }
+
+      const item = participantMap.get(participantId);
+      item.records += 1;
+
+      if (typeof row.happy_score_in === "number") {
+        item.scoreInValues.push(row.happy_score_in);
+      }
+
+      if (typeof row.happy_score_out === "number") {
+        item.scoreOutValues.push(row.happy_score_out);
+      }
+
+      if (
+        typeof row.happy_score_in === "number" &&
+        typeof row.happy_score_out === "number"
+      ) {
+        item.changeValues.push(row.happy_score_out - row.happy_score_in);
+      }
+    });
+
+    return Array.from(participantMap.values())
+      .map((item) => {
+        const avgChange = item.changeValues.length
+          ? Number(average(item.changeValues))
+          : null;
+
+        return {
+          ...item,
+          avgIn: average(item.scoreInValues),
+          avgOut: average(item.scoreOutValues),
+          avgChange,
+          trend:
+            avgChange === null
+              ? "No complete scores"
+              : avgChange > 0
+              ? "Improved"
+              : avgChange < 0
+              ? "Declined"
+              : "Unchanged",
+        };
+      })
+      .sort((a, b) => {
+        const aChange = typeof a.avgChange === "number" ? a.avgChange : -999;
+        const bChange = typeof b.avgChange === "number" ? b.avgChange : -999;
+
+        return bChange - aChange;
+      });
+  }
+
+  function buildServiceCategorySummary(rows) {
+    const categoryMap = new Map();
+
+    rows.forEach((row) => {
+      const serviceRowsForRecord = row.attendance_service_hours || [];
+
+      serviceRowsForRecord.forEach((serviceRow) => {
+        const hours = Number(serviceRow.hours || 0);
+
+        if (hours <= 0) return;
+
+        const key = serviceRow.service_categories?.id || "uncategorized";
+        const name = serviceRow.service_categories?.name || "Uncategorized";
+
+        if (!categoryMap.has(key)) {
+          categoryMap.set(key, {
+            id: key,
+            name,
+            hours: 0,
+          });
+        }
+
+        categoryMap.get(key).hours += hours;
+      });
+    });
+
+    return Array.from(categoryMap.values())
+      .map((row) => ({
+        ...row,
+        hours: roundHours(row.hours),
+      }))
+      .sort((a, b) => b.hours - a.hours);
+  }
+
+  function exportGrantExcel() {
+    const exportRows = filteredGrantRows.map((row) => ({
+      "Client ID": row.client_id,
+      Age: row.age,
+      "Zip Code": row.zip_code,
+      "Date of Lesson": row.date_of_lesson,
+      "Lesson Name or Topic": row.service_category,
+      "Details of Lesson": row.lesson_topic,
+      "Gaitway Mentor/Coach": row.gaitway_mentor_coach,
+      "Lesson Hours (Units)": row.lesson_hours_units,
+    }));
+
+    if (exportRows.length === 0) {
+      alert("There is no grant data to export.");
+      return;
+    }
+
+    const worksheet = XLSX.utils.json_to_sheet(exportRows);
+    const workbook = XLSX.utils.book_new();
+
+    XLSX.utils.book_append_sheet(workbook, worksheet, "Grant Report");
+
+    const fileName = `gaitway-grant-report-${grantStartDate || "all"}-to-${
+      grantEndDate || "all"
+    }.xlsx`;
+
+    XLSX.writeFile(workbook, fileName);
+
+    supabase.from("report_exports").insert({
+      report_type: "grant_report",
+      start_date: grantStartDate || null,
+      end_date: grantEndDate || null,
+      filters: {
+        program_id: programFilter || null,
+        service_category_id: categoryFilter || null,
+        row_count: exportRows.length,
+      },
+    });
+  }
+
+  function exportHappyScoreExcel() {
+    const exportRows = happyRows.map((row) => {
+      const happyIn =
+        typeof row.happy_score_in === "number" ? row.happy_score_in : "";
+
+      const happyOut =
+        typeof row.happy_score_out === "number" ? row.happy_score_out : "";
+
+      const change =
+        typeof row.happy_score_in === "number" &&
+        typeof row.happy_score_out === "number"
+          ? row.happy_score_out - row.happy_score_in
+          : "";
+
+      return {
+        Date: row.attendance_date,
+        "Client ID": row.participants?.participant_code || "",
+        Participant: `${row.participants?.first_name || ""} ${
+          row.participants?.last_name || ""
+        }`.trim(),
+        Program: row.participants?.programs?.name || "",
+        Schedule: row.scheduled_shifts?.title || "Unscheduled / Make-Up Shift",
+        "Happy Score In": happyIn,
+        "Happy Score Out": happyOut,
+        Change: change,
+        Status: formatStatusLabel(row.status),
+      };
+    });
+
+    if (exportRows.length === 0) {
+      alert("There is no happy score data to export.");
+      return;
+    }
+
+    const worksheet = XLSX.utils.json_to_sheet(exportRows);
+    const workbook = XLSX.utils.book_new();
+
+    XLSX.utils.book_append_sheet(workbook, worksheet, "Happy Scores");
+
+    XLSX.writeFile(
+      workbook,
+      `gaitway-happy-score-${happyRange}-${happyDateRange.start}-to-${happyDateRange.end}.xlsx`
+    );
+  }
+
+  function exportOperationalExcel(rows, label) {
+    const exportRows = rows.map((row) => ({
+      Date: row.attendance_date,
+      "Client ID": row.participants?.participant_code || "",
+      Participant: `${row.participants?.first_name || ""} ${
+        row.participants?.last_name || ""
+      }`.trim(),
+      Program: row.participants?.programs?.name || "",
+      Schedule: row.scheduled_shifts?.title || "Unscheduled / Make-Up Shift",
+      "Clock In": row.clock_in_at ? formatTime(row.clock_in_at) : "",
+      "Clock Out": row.clock_out_at ? formatTime(row.clock_out_at) : "",
+      "Attendance Hours": calculateHours(row.clock_in_at, row.clock_out_at),
+      "Reportable Service Hours": getReportableServiceHours(row),
+      "Happy Score In": row.happy_score_in ?? "",
+      "Happy Score Out": row.happy_score_out ?? "",
+      Status: formatStatusLabel(row.status),
+      "Manual Adjustment": row.manually_adjusted ? "Yes" : "No",
+    }));
+
+    if (exportRows.length === 0) {
+      alert("There is no data to export.");
+      return;
+    }
+
+    const worksheet = XLSX.utils.json_to_sheet(exportRows);
+    const workbook = XLSX.utils.book_new();
+
+    XLSX.utils.book_append_sheet(workbook, worksheet, label);
+
+    XLSX.writeFile(workbook, `gaitway-${label.toLowerCase()}-report.xlsx`);
+  }
+
+  function calculateHours(clockInAt, clockOutAt) {
+    if (!clockInAt || !clockOutAt) return 0;
+
+    const start = new Date(clockInAt);
+    const end = new Date(clockOutAt);
+    const diffMs = end.getTime() - start.getTime();
+
+    if (diffMs <= 0) return 0;
+
+    return roundHours(diffMs / 1000 / 60 / 60);
+  }
+
+  function roundHours(value) {
+    return Math.round(Number(value || 0) * 100) / 100;
+  }
+
+  function average(values) {
+    if (!values.length) return "-";
+
+    const total = values.reduce((sum, value) => sum + Number(value), 0);
+
+    return Math.round((total / values.length) * 10) / 10;
+  }
+
+  function formatDate(value) {
+    if (!value) return "-";
+
+    return new Intl.DateTimeFormat("en-US", {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+    }).format(new Date(`${value}T00:00:00`));
+  }
+
+  function formatTime(value) {
+    if (!value) return "-";
+
+    const date = new Date(value);
+
+    if (Number.isNaN(date.getTime())) return "-";
+
+    return new Intl.DateTimeFormat("en-US", {
+      hour: "numeric",
+      minute: "2-digit",
+    }).format(date);
+  }
+
+  function formatHours(value) {
+    return Number(value || 0).toFixed(2);
+  }
+
+  function formatChange(value) {
+    if (typeof value !== "number") return "-";
+
+    if (value > 0) return `+${value.toFixed(1)}`;
+    return value.toFixed(1);
+  }
+
+  function formatStatusLabel(status) {
+    const labels = {
+      scheduled: "Scheduled",
+      present: "Present",
+      late: "Late",
+      absent: "Absent",
+      make_up: "Make-Up",
+      excused: "Excused",
+      cancelled: "Cancelled",
+      clocked_in: "Clocked In",
+      clocked_out: "Clocked Out",
+      not_started: "Not Started",
+    };
+
+    return labels[status] || status;
+  }
+
+  function getStatusVariant(status) {
+    if (status === "present") return "success";
+    if (status === "late") return "warning";
+    if (status === "make_up") return "warning";
+    if (status === "absent") return "danger";
+    if (status === "excused") return "warning";
+    if (status === "cancelled") return "danger";
+
+    return "default";
+  }
+
+  function getTrendVariant(trend) {
+    if (trend === "Improved") return "success";
+    if (trend === "Declined") return "danger";
+    if (trend === "Unchanged") return "warning";
+
+    return "default";
+  }
+
+  function parseLocalDate(value) {
+    const [year, month, day] = value.split("-").map(Number);
+    return new Date(year, month - 1, day);
+  }
+
+  function toLocalDateString(date) {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, "0");
+    const day = String(date.getDate()).padStart(2, "0");
+
+    return `${year}-${month}-${day}`;
+  }
+
+  function renderSummaryCards(summary) {
+    return (
+      <div className="stats-grid">
+        <Card>
+          <p className="stat__label">Records</p>
+          <h3 className="stat__value">{summary.totalRows}</h3>
+        </Card>
+
+        <Card>
+          <p className="stat__label">Attendance Hours</p>
+          <h3 className="stat__value">
+            {formatHours(summary.totalAttendanceHours)}
+          </h3>
+        </Card>
+
+        <Card>
+          <p className="stat__label">Reportable Hours</p>
+          <h3 className="stat__value">
+            {formatHours(summary.totalServiceHours)}
+          </h3>
+        </Card>
+
+        <Card>
+          <p className="stat__label">Present</p>
+          <h3 className="stat__value">{summary.present}</h3>
+        </Card>
+
+        <Card>
+          <p className="stat__label">Late</p>
+          <h3 className="stat__value">{summary.late}</h3>
+        </Card>
+
+        <Card>
+          <p className="stat__label">Absent</p>
+          <h3 className="stat__value">{summary.absent}</h3>
+        </Card>
+
+        <Card>
+          <p className="stat__label">Make-Up</p>
+          <h3 className="stat__value">{summary.makeUp}</h3>
+        </Card>
+
+        <Card>
+          <p className="stat__label">Avg Happy In</p>
+          <h3 className="stat__value">{summary.avgHappyIn}</h3>
+        </Card>
+
+        <Card>
+          <p className="stat__label">Avg Happy Out</p>
+          <h3 className="stat__value">{summary.avgHappyOut}</h3>
+        </Card>
+      </div>
+    );
+  }
+
+  function renderServiceSummary(rows) {
+    if (!rows.length) {
+      return (
+        <Card>
+          <h3>Service Category Summary</h3>
+          <p className="muted">No reportable service hours for this range.</p>
+        </Card>
+      );
+    }
+
+    return (
+      <Card>
+        <div className="card-header">
+          <div>
+            <h3>Service Category Summary</h3>
+            <p className="muted">
+              Reportable service hours grouped by category.
+            </p>
+          </div>
         </div>
 
-        <Button>Export Excel</Button>
-      </div>
-
-      <Card>
-        <div className="form-grid">
-          <Input id="start-date" label="Start Date" type="date" />
-          <Input id="end-date" label="End Date" type="date" />
-
-          <Select id="program" label="Program">
-            <option value="">All programs</option>
-            <option value="dm">DM</option>
-            <option value="dca">DCA</option>
-          </Select>
-
-          <Select id="category" label="Service Category">
-            <option value="">All categories</option>
-            <option value="ranch_session">Ranch Session</option>
-            <option value="horse_session">Horse Session</option>
-            <option value="support_group">Support Group</option>
-          </Select>
+        <div className="service-summary-list">
+          {rows.map((row) => (
+            <div key={row.id} className="service-summary-row">
+              <span>{row.name}</span>
+              <strong>{formatHours(row.hours)} hrs</strong>
+            </div>
+          ))}
         </div>
       </Card>
+    );
+  }
 
+  function renderAttendanceTable(rows) {
+    return (
       <Card>
-        <h3>Grant Report Preview</h3>
-        <div className="table-wrap">
+        <div className="card-header">
+          <div>
+            <h3>Attendance Details</h3>
+            <p className="muted">{rows.length} record(s) found.</p>
+          </div>
+        </div>
+
+        <div className="table-wrap reports-desktop-table">
+          <table>
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Client ID</th>
+                <th>Participant</th>
+                <th>Program</th>
+                <th>Schedule</th>
+                <th>Clock In</th>
+                <th>Clock Out</th>
+                <th>Attendance Hours</th>
+                <th>Reportable Hours</th>
+                <th>Happy Scores</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+
+            <tbody>
+              {rows.length === 0 && (
+                <tr>
+                  <td colSpan="11" className="empty-cell">
+                    No records found.
+                  </td>
+                </tr>
+              )}
+
+              {rows.map((row) => (
+                <tr key={row.id}>
+                  <td>{formatDate(row.attendance_date)}</td>
+
+                  <td>
+                    <strong>{row.participants?.participant_code}</strong>
+                  </td>
+
+                  <td>
+                    {row.participants?.first_name} {row.participants?.last_name}
+                  </td>
+
+                  <td>{row.participants?.programs?.name || "-"}</td>
+
+                  <td>
+                    {row.scheduled_shifts?.title ||
+                      "Unscheduled / Make-Up Shift"}
+                  </td>
+
+                  <td>{formatTime(row.clock_in_at)}</td>
+
+                  <td>{formatTime(row.clock_out_at)}</td>
+
+                  <td>
+                    {formatHours(
+                      calculateHours(row.clock_in_at, row.clock_out_at)
+                    )}
+                  </td>
+
+                  <td>{formatHours(getReportableServiceHours(row))}</td>
+
+                  <td>
+                    In: {row.happy_score_in ?? "-"} / Out:{" "}
+                    {row.happy_score_out ?? "-"}
+                  </td>
+
+                  <td>
+                    <Badge variant={getStatusVariant(row.status)}>
+                      {formatStatusLabel(row.status)}
+                    </Badge>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="reports-mobile-list">
+          {rows.length === 0 && (
+            <div className="empty-state">
+              <p>No records found.</p>
+            </div>
+          )}
+
+          {rows.map((row) => (
+            <details className="report-mobile-card" key={row.id}>
+              <summary>
+                <div className="report-mobile-card__top">
+                  <div className="report-mobile-card__name">
+                    <span>{formatDate(row.attendance_date)}</span>
+                    <strong>
+                      {row.participants?.participant_code} ·{" "}
+                      {row.participants?.first_name}{" "}
+                      {row.participants?.last_name}
+                    </strong>
+                  </div>
+
+                  <Badge variant={getStatusVariant(row.status)}>
+                    {formatStatusLabel(row.status)}
+                  </Badge>
+                </div>
+
+                <div className="report-mobile-card__meta">
+                  <span>{row.participants?.programs?.name || "-"}</span>
+                  <span>
+                    {row.scheduled_shifts?.title ||
+                      "Unscheduled / Make-Up Shift"}
+                  </span>
+                  <span>
+                    {formatTime(row.clock_in_at)} - {formatTime(row.clock_out_at)}
+                  </span>
+                </div>
+              </summary>
+
+              <div className="report-mobile-card__body">
+                <div className="report-mobile-detail">
+                  <span>Attendance Hours</span>
+                  <strong>
+                    {formatHours(
+                      calculateHours(row.clock_in_at, row.clock_out_at)
+                    )}
+                  </strong>
+                </div>
+
+                <div className="report-mobile-detail">
+                  <span>Reportable Hours</span>
+                  <strong>{formatHours(getReportableServiceHours(row))}</strong>
+                </div>
+
+                <div className="report-mobile-detail">
+                  <span>Happy Scores</span>
+                  <strong>
+                    In: {row.happy_score_in ?? "-"} / Out:{" "}
+                    {row.happy_score_out ?? "-"}
+                  </strong>
+                </div>
+              </div>
+            </details>
+          ))}
+        </div>
+      </Card>
+    );
+  }
+
+  function renderGrantPreview() {
+    return (
+      <Card>
+        <div className="card-header">
+          <div>
+            <h3>Grant Export Preview</h3>
+            <p className="muted">
+              {filteredGrantRows.length} grant row(s) ready for export.
+            </p>
+          </div>
+        </div>
+
+        <div className="table-wrap grant-desktop-table">
           <table>
             <thead>
               <tr>
@@ -47,22 +1116,751 @@ function ReportsPage() {
                 <th>Date of Lesson</th>
                 <th>Lesson Name or Topic</th>
                 <th>Details of Lesson</th>
-                <th>GaitWay Mentor/Coach</th>
-                <th>Lesson Hours</th>
+                <th>Gaitway Mentor/Coach</th>
+                <th>Lesson Hours (Units)</th>
               </tr>
             </thead>
+
             <tbody>
-              <tr>
-                <td colSpan="8" className="empty-cell">
-                  No report data yet.
-                </td>
-              </tr>
+              {filteredGrantRows.length === 0 && (
+                <tr>
+                  <td colSpan="8" className="empty-cell">
+                    No grant data found.
+                  </td>
+                </tr>
+              )}
+
+              {filteredGrantRows.map((row) => (
+                <tr key={row.id}>
+                  <td>
+                    <strong>{row.client_id}</strong>
+                  </td>
+
+                  <td>{row.age || "-"}</td>
+                  <td>{row.zip_code || "-"}</td>
+                  <td>{formatDate(row.date_of_lesson)}</td>
+                  <td>{row.service_category}</td>
+                  <td>{row.lesson_topic || "-"}</td>
+                  <td>{row.gaitway_mentor_coach || "-"}</td>
+                  <td>{formatHours(row.lesson_hours_units)}</td>
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>
+
+        <div className="grant-mobile-list">
+          {filteredGrantRows.length === 0 && (
+            <div className="empty-state">
+              <p>No grant data found.</p>
+            </div>
+          )}
+
+          {filteredGrantRows.map((row) => (
+            <details className="report-mobile-card" key={row.id}>
+              <summary>
+                <div className="report-mobile-card__top">
+                  <div className="report-mobile-card__name">
+                    <span>{formatDate(row.date_of_lesson)}</span>
+                    <strong>{row.client_id || "No Client ID"}</strong>
+                  </div>
+
+                  <Badge variant="default">
+                    {formatHours(row.lesson_hours_units)} hrs
+                  </Badge>
+                </div>
+
+                <div className="report-mobile-card__meta">
+                  <span>{row.service_category}</span>
+                  <span>{row.lesson_topic || "No lesson topic"}</span>
+                </div>
+              </summary>
+
+              <div className="report-mobile-card__body">
+                <div className="report-mobile-detail">
+                  <span>Age</span>
+                  <strong>{row.age || "-"}</strong>
+                </div>
+
+                <div className="report-mobile-detail">
+                  <span>Zip Code</span>
+                  <strong>{row.zip_code || "-"}</strong>
+                </div>
+
+                <div className="report-mobile-detail">
+                  <span>Gaitway Mentor/Coach</span>
+                  <strong>{row.gaitway_mentor_coach || "-"}</strong>
+                </div>
+
+                <div className="report-mobile-detail">
+                  <span>Lesson Hours</span>
+                  <strong>{formatHours(row.lesson_hours_units)}</strong>
+                </div>
+              </div>
+            </details>
+          ))}
+        </div>
       </Card>
+    );
+  }
+
+  function renderHappyScoresTab() {
+    return (
+      <>
+        <Card>
+          <div className="page__header">
+            <div>
+              <p className="eyebrow">Engagement Report</p>
+              <h3>Happy Score Trends</h3>
+            </div>
+
+            <div className="page-actions">
+              <Select
+                id="happy-range"
+                label="Report Type"
+                value={happyRange}
+                onChange={(event) => setHappyRange(event.target.value)}
+              >
+                <option value="daily">Daily</option>
+                <option value="weekly">Weekly</option>
+                <option value="monthly">Monthly</option>
+              </Select>
+
+              {happyRange === "daily" && (
+                <Input
+                  id="happy-date"
+                  label="Date"
+                  type="date"
+                  value={happyDate}
+                  onChange={(event) => setHappyDate(event.target.value)}
+                />
+              )}
+
+              {happyRange === "weekly" && (
+                <Input
+                  id="happy-week"
+                  label="Week Start"
+                  type="date"
+                  value={happyWeekStart}
+                  onChange={(event) =>
+                    setHappyWeekStart(getStartOfWeek(event.target.value))
+                  }
+                />
+              )}
+
+              {happyRange === "monthly" && (
+                <Input
+                  id="happy-month"
+                  label="Month"
+                  type="month"
+                  value={happyMonthValue}
+                  onChange={(event) => setHappyMonthValue(event.target.value)}
+                />
+              )}
+
+              <Select
+                id="happy-program"
+                label="Program"
+                value={happyProgramFilter}
+                onChange={(event) => setHappyProgramFilter(event.target.value)}
+              >
+                <option value="">All programs</option>
+                {programs.map((program) => (
+                  <option key={program.id} value={program.id}>
+                    {program.name}
+                  </option>
+                ))}
+              </Select>
+
+              <Button variant="secondary" onClick={exportHappyScoreExcel}>
+                <Download size={17} />
+                Export
+              </Button>
+            </div>
+          </div>
+        </Card>
+
+        <div className="stats-grid">
+          <Card>
+            <p className="stat__label">Range</p>
+            <h3 className="stat__value stat__value--small">
+              {happyDateRange.label}
+            </h3>
+          </Card>
+
+          <Card>
+            <p className="stat__label">Score Records</p>
+            <h3 className="stat__value">{happySummary.scoreRecords}</h3>
+          </Card>
+
+          <Card>
+            <p className="stat__label">Complete In/Out</p>
+            <h3 className="stat__value">
+              {happySummary.completeScoreRecords}
+            </h3>
+          </Card>
+
+          <Card>
+            <p className="stat__label">Avg In</p>
+            <h3 className="stat__value">{happySummary.avgHappyIn}</h3>
+          </Card>
+
+          <Card>
+            <p className="stat__label">Avg Out</p>
+            <h3 className="stat__value">{happySummary.avgHappyOut}</h3>
+          </Card>
+
+          <Card>
+            <p className="stat__label">Avg Change</p>
+            <h3 className="stat__value">{happySummary.avgChange}</h3>
+          </Card>
+
+          <Card>
+            <p className="stat__label">Improved</p>
+            <h3 className="stat__value">{happySummary.improved}</h3>
+          </Card>
+
+          <Card>
+            <p className="stat__label">Declined</p>
+            <h3 className="stat__value">{happySummary.declined}</h3>
+          </Card>
+
+          <Card>
+            <p className="stat__label">Unchanged</p>
+            <h3 className="stat__value">{happySummary.unchanged}</h3>
+          </Card>
+        </div>
+
+        <Card>
+          <div className="card-header">
+            <div>
+              <h3>Participant Comparison</h3>
+              <p className="muted">
+                Average score changes grouped by participant.
+              </p>
+            </div>
+          </div>
+
+          <div className="table-wrap happy-desktop-table">
+            <table>
+              <thead>
+                <tr>
+                  <th>Client ID</th>
+                  <th>Participant</th>
+                  <th>Program</th>
+                  <th>Score Records</th>
+                  <th>Avg In</th>
+                  <th>Avg Out</th>
+                  <th>Avg Change</th>
+                  <th>Trend</th>
+                </tr>
+              </thead>
+
+              <tbody>
+                {happyParticipantComparison.length === 0 && (
+                  <tr>
+                    <td colSpan="8" className="empty-cell">
+                      No happy score data found.
+                    </td>
+                  </tr>
+                )}
+
+                {happyParticipantComparison.map((row) => (
+                  <tr key={row.id}>
+                    <td>
+                      <strong>{row.clientId}</strong>
+                    </td>
+
+                    <td>{row.participantName || "-"}</td>
+                    <td>{row.program || "-"}</td>
+                    <td>{row.records}</td>
+                    <td>{row.avgIn}</td>
+                    <td>{row.avgOut}</td>
+                    <td>{formatChange(row.avgChange)}</td>
+                    <td>
+                      <Badge variant={getTrendVariant(row.trend)}>
+                        {row.trend}
+                      </Badge>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="happy-mobile-list">
+            {happyParticipantComparison.length === 0 && (
+              <div className="empty-state">
+                <p>No happy score data found.</p>
+              </div>
+            )}
+
+            {happyParticipantComparison.map((row) => (
+              <details className="report-mobile-card" key={row.id}>
+                <summary>
+                  <div className="report-mobile-card__top">
+                    <div className="report-mobile-card__name">
+                      <span>{row.clientId || "No Client ID"}</span>
+                      <strong>{row.participantName || "-"}</strong>
+                    </div>
+
+                    <Badge variant={getTrendVariant(row.trend)}>
+                      {row.trend}
+                    </Badge>
+                  </div>
+
+                  <div className="report-mobile-card__meta">
+                    <span>{row.program || "-"}</span>
+                    <span>{row.records} score record(s)</span>
+                  </div>
+                </summary>
+
+                <div className="report-mobile-card__body">
+                  <div className="report-mobile-detail">
+                    <span>Avg In</span>
+                    <strong>{row.avgIn}</strong>
+                  </div>
+
+                  <div className="report-mobile-detail">
+                    <span>Avg Out</span>
+                    <strong>{row.avgOut}</strong>
+                  </div>
+
+                  <div className="report-mobile-detail">
+                    <span>Avg Change</span>
+                    <strong>{formatChange(row.avgChange)}</strong>
+                  </div>
+                </div>
+              </details>
+            ))}
+          </div>
+        </Card>
+
+        <Card>
+          <div className="card-header">
+            <div>
+              <h3>Happy Score Details</h3>
+              <p className="muted">
+                {happyRows.length} score record(s) for the selected range.
+              </p>
+            </div>
+          </div>
+
+          <div className="table-wrap happy-desktop-table">
+            <table>
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Client ID</th>
+                  <th>Participant</th>
+                  <th>Program</th>
+                  <th>Schedule</th>
+                  <th>Happy In</th>
+                  <th>Happy Out</th>
+                  <th>Change</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+
+              <tbody>
+                {happyRows.length === 0 && (
+                  <tr>
+                    <td colSpan="9" className="empty-cell">
+                      No happy score data found.
+                    </td>
+                  </tr>
+                )}
+
+                {happyRows.map((row) => {
+                  const happyIn =
+                    typeof row.happy_score_in === "number"
+                      ? row.happy_score_in
+                      : null;
+
+                  const happyOut =
+                    typeof row.happy_score_out === "number"
+                      ? row.happy_score_out
+                      : null;
+
+                  const change =
+                    typeof happyIn === "number" && typeof happyOut === "number"
+                      ? happyOut - happyIn
+                      : null;
+
+                  return (
+                    <tr key={`happy-${row.id}`}>
+                      <td>{formatDate(row.attendance_date)}</td>
+
+                      <td>
+                        <strong>{row.participants?.participant_code}</strong>
+                      </td>
+
+                      <td>
+                        {row.participants?.first_name}{" "}
+                        {row.participants?.last_name}
+                      </td>
+
+                      <td>{row.participants?.programs?.name || "-"}</td>
+
+                      <td>
+                        {row.scheduled_shifts?.title ||
+                          "Unscheduled / Make-Up Shift"}
+                      </td>
+
+                      <td>{happyIn ?? "-"}</td>
+                      <td>{happyOut ?? "-"}</td>
+                      <td>{formatChange(change)}</td>
+
+                      <td>
+                        <Badge variant={getStatusVariant(row.status)}>
+                          {formatStatusLabel(row.status)}
+                        </Badge>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="happy-mobile-list">
+            {happyRows.length === 0 && (
+              <div className="empty-state">
+                <p>No happy score data found.</p>
+              </div>
+            )}
+
+            {happyRows.map((row) => {
+              const happyIn =
+                typeof row.happy_score_in === "number"
+                  ? row.happy_score_in
+                  : null;
+
+              const happyOut =
+                typeof row.happy_score_out === "number"
+                  ? row.happy_score_out
+                  : null;
+
+              const change =
+                typeof happyIn === "number" && typeof happyOut === "number"
+                  ? happyOut - happyIn
+                  : null;
+
+              return (
+                <details className="report-mobile-card" key={`happy-mobile-${row.id}`}>
+                  <summary>
+                    <div className="report-mobile-card__top">
+                      <div className="report-mobile-card__name">
+                        <span>{formatDate(row.attendance_date)}</span>
+                        <strong>
+                          {row.participants?.participant_code} ·{" "}
+                          {row.participants?.first_name}{" "}
+                          {row.participants?.last_name}
+                        </strong>
+                      </div>
+
+                      <Badge variant={getStatusVariant(row.status)}>
+                        {formatStatusLabel(row.status)}
+                      </Badge>
+                    </div>
+
+                    <div className="report-mobile-card__meta">
+                      <span>{row.participants?.programs?.name || "-"}</span>
+                      <span>
+                        {row.scheduled_shifts?.title ||
+                          "Unscheduled / Make-Up Shift"}
+                      </span>
+                    </div>
+                  </summary>
+
+                  <div className="report-mobile-card__body">
+                    <div className="report-mobile-detail">
+                      <span>Happy In</span>
+                      <strong>{happyIn ?? "-"}</strong>
+                    </div>
+
+                    <div className="report-mobile-detail">
+                      <span>Happy Out</span>
+                      <strong>{happyOut ?? "-"}</strong>
+                    </div>
+
+                    <div className="report-mobile-detail">
+                      <span>Change</span>
+                      <strong>{formatChange(change)}</strong>
+                    </div>
+                  </div>
+                </details>
+              );
+            })}
+          </div>
+        </Card>
+      </>
+    );
+  }
+
+  return (
+    <div className="page">
+      <div className="page__header">
+        <div>
+          <p className="eyebrow">Reporting</p>
+          <h2>Reports</h2>
+        </div>
+
+        <Button variant="secondary" onClick={refreshReports} disabled={loading}>
+          <RefreshCcw size={17} />
+          {loading ? "Refreshing..." : "Refresh"}
+        </Button>
+      </div>
+
+      <Card>
+        <div className="report-tabs">
+          {reportTabs.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              className={
+                activeTab === tab.id
+                  ? "report-tab report-tab--active"
+                  : "report-tab"
+              }
+              onClick={() => setActiveTab(tab.id)}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      </Card>
+
+      {activeTab === "daily" && (
+        <>
+          <Card>
+            <div className="page__header">
+              <div>
+                <p className="eyebrow">Daily Operations</p>
+                <h3>Daily Report</h3>
+              </div>
+
+              <div className="page-actions">
+                <Input
+                  id="daily-date"
+                  label="Date"
+                  type="date"
+                  value={selectedDate}
+                  onChange={(event) => setSelectedDate(event.target.value)}
+                />
+
+                <Button
+                  variant="secondary"
+                  onClick={() => exportOperationalExcel(dailyRows, "Daily")}
+                >
+                  <Download size={17} />
+                  Export
+                </Button>
+              </div>
+            </div>
+          </Card>
+
+          {renderSummaryCards(dailySummary)}
+          {renderServiceSummary(dailyServiceSummary)}
+          {renderAttendanceTable(dailyRows)}
+        </>
+      )}
+
+      {activeTab === "weekly" && (
+        <>
+          <Card>
+            <div className="page__header">
+              <div>
+                <p className="eyebrow">Weekly Review</p>
+                <h3>Weekly Report</h3>
+                <p className="muted">
+                  {formatDate(weeklyRange.start)} - {formatDate(weeklyRange.end)}
+                </p>
+              </div>
+
+              <div className="page-actions">
+                <Input
+                  id="week-start"
+                  label="Week Start"
+                  type="date"
+                  value={weekStart}
+                  onChange={(event) =>
+                    setWeekStart(getStartOfWeek(event.target.value))
+                  }
+                />
+
+                <Button
+                  variant="secondary"
+                  onClick={() => exportOperationalExcel(weeklyRows, "Weekly")}
+                >
+                  <Download size={17} />
+                  Export
+                </Button>
+              </div>
+            </div>
+          </Card>
+
+          {renderSummaryCards(weeklySummary)}
+          {renderServiceSummary(weeklyServiceSummary)}
+          {renderAttendanceTable(weeklyRows)}
+        </>
+      )}
+
+      {activeTab === "monthly" && (
+        <>
+          <Card>
+            <div className="page__header">
+              <div>
+                <p className="eyebrow">Monthly Summary</p>
+                <h3>Monthly Report</h3>
+                <p className="muted">
+                  {formatDate(monthlyRange.start)} -{" "}
+                  {formatDate(monthlyRange.end)}
+                </p>
+              </div>
+
+              <div className="page-actions">
+                <Input
+                  id="month"
+                  label="Month"
+                  type="month"
+                  value={monthValue}
+                  onChange={(event) => setMonthValue(event.target.value)}
+                />
+
+                <Button
+                  variant="secondary"
+                  onClick={() => exportOperationalExcel(monthlyRows, "Monthly")}
+                >
+                  <Download size={17} />
+                  Export
+                </Button>
+              </div>
+            </div>
+          </Card>
+
+          {renderSummaryCards(monthlySummary)}
+          {renderServiceSummary(monthlyServiceSummary)}
+          {renderAttendanceTable(monthlyRows)}
+        </>
+      )}
+
+      {activeTab === "grant" && (
+        <>
+          <div className="stats-grid">
+            <Card>
+              <p className="stat__label">Grant Rows</p>
+              <h3 className="stat__value">{grantSummary.totalRows}</h3>
+            </Card>
+
+            <Card>
+              <p className="stat__label">Service Hours</p>
+              <h3 className="stat__value">
+                {formatHours(grantSummary.totalHours)}
+              </h3>
+            </Card>
+
+            {grantSummary.categories.slice(0, 4).map((category) => (
+              <Card key={category.id}>
+                <p className="stat__label">{category.name}</p>
+                <h3 className="stat__value">{formatHours(category.hours)}</h3>
+              </Card>
+            ))}
+          </div>
+
+          <Card>
+            <div className="toolbar toolbar--wrap">
+              <Input
+                id="grant-start-date"
+                label="Start Date"
+                type="date"
+                value={grantStartDate}
+                onChange={(event) => setGrantStartDate(event.target.value)}
+              />
+
+              <Input
+                id="grant-end-date"
+                label="End Date"
+                type="date"
+                value={grantEndDate}
+                onChange={(event) => setGrantEndDate(event.target.value)}
+              />
+
+              <Select
+                id="grant-program"
+                label="Program"
+                value={programFilter}
+                onChange={(event) => setProgramFilter(event.target.value)}
+              >
+                <option value="">All programs</option>
+                {programs.map((program) => (
+                  <option key={program.id} value={program.id}>
+                    {program.name}
+                  </option>
+                ))}
+              </Select>
+
+              <Select
+                id="grant-category"
+                label="Service Category"
+                value={categoryFilter}
+                onChange={(event) => setCategoryFilter(event.target.value)}
+              >
+                <option value="">All categories</option>
+                {serviceCategories.map((category) => (
+                  <option key={category.id} value={category.id}>
+                    {category.name}
+                  </option>
+                ))}
+              </Select>
+
+              <Button onClick={exportGrantExcel}>
+                <Download size={17} />
+                Export Grant Excel
+              </Button>
+            </div>
+          </Card>
+
+          {renderGrantPreview()}
+        </>
+      )}
+
+      {activeTab === "happy" && renderHappyScoresTab()}
     </div>
   );
+}
+
+function todayDateString() {
+  const today = new Date();
+  const year = today.getFullYear();
+  const month = String(today.getMonth() + 1).padStart(2, "0");
+  const day = String(today.getDate()).padStart(2, "0");
+
+  return `${year}-${month}-${day}`;
+}
+
+function getStartOfWeek(dateString) {
+  const date = parseLocalDateGlobal(dateString);
+  const day = date.getDay();
+  const diff = date.getDate() - day;
+
+  const start = new Date(date);
+  start.setDate(diff);
+
+  return toLocalDateStringGlobal(start);
+}
+
+function parseLocalDateGlobal(value) {
+  const [year, month, day] = value.split("-").map(Number);
+  return new Date(year, month - 1, day);
+}
+
+function toLocalDateStringGlobal(date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+
+  return `${year}-${month}-${day}`;
 }
 
 export default ReportsPage;
