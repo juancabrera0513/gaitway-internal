@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   BarChart3,
@@ -73,10 +73,38 @@ function ScheduleDetailPage() {
   const [showManageBlocksForm, setShowManageBlocksForm] = useState(false);
   const [serviceBlockForms, setServiceBlockForms] = useState([]);
 
+  const copyFormRef = useRef(null);
+  const addParticipantFormRef = useRef(null);
+  const manageBlocksFormRef = useRef(null);
+
   useEffect(() => {
     document.title = "Schedule Details | GaitWay Internal";
     loadData();
   }, [scheduleId]);
+
+  useEffect(() => {
+    if (showCopyForm && copyFormRef.current) {
+      copyFormRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [showCopyForm]);
+
+  useEffect(() => {
+    if (showAddParticipantForm && addParticipantFormRef.current) {
+      addParticipantFormRef.current.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    }
+  }, [showAddParticipantForm]);
+
+  useEffect(() => {
+    if (showManageBlocksForm && manageBlocksFormRef.current) {
+      manageBlocksFormRef.current.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    }
+  }, [showManageBlocksForm]);
 
   async function loadData() {
     setLoading(true);
@@ -265,8 +293,6 @@ function ScheduleDetailPage() {
     setServiceCategories(categoriesResult.data || []);
     setLessonTopics(topicsResult.data || []);
     setStaffMembers(staffResult.data || []);
-
-   
 
     setLoading(false);
   }
@@ -529,6 +555,126 @@ function ScheduleDetailPage() {
     }));
   }
 
+  function buildConflictDateTime(dateString, timeString) {
+    if (!dateString || !timeString) return null;
+
+    const normalizedTime = String(timeString).slice(0, 5);
+    const [year, month, day] = dateString.split("-").map(Number);
+    const [hour, minute] = normalizedTime.split(":").map(Number);
+
+    return new Date(year, month - 1, day, hour, minute, 0, 0);
+  }
+
+  function doTimeRangesOverlap(startA, endA, startB, endB) {
+    return startA < endB && startB < endA;
+  }
+
+  function getParticipantDisplayName(participantId) {
+    const participant = allParticipants.find((item) => item.id === participantId);
+    const assignedParticipant = schedule?.scheduled_shift_participants?.find(
+      (row) => row.participant_id === participantId
+    )?.participants;
+
+    const item = participant || assignedParticipant;
+
+    if (!item) return "Unknown participant";
+
+    return `${item.participant_code} - ${item.first_name} ${item.last_name}`;
+  }
+
+  async function checkParticipantScheduleConflicts({
+    participantIds,
+    date,
+    startTime,
+    endTime,
+    excludeScheduleId = null,
+  }) {
+    if (!participantIds?.length || !date || !startTime || !endTime) {
+      return true;
+    }
+
+    const currentStartAt = buildConflictDateTime(date, startTime);
+    const currentEndAt = buildConflictDateTime(date, endTime);
+
+    if (!currentStartAt || !currentEndAt) {
+      return true;
+    }
+
+    const { data, error } = await supabase
+      .from("scheduled_shift_participants")
+      .select(
+        `
+        id,
+        participant_id,
+        scheduled_shift_id,
+        scheduled_shifts!inner (
+          id,
+          title,
+          shift_date,
+          start_time,
+          end_time,
+          is_cancelled
+        )
+      `
+      )
+      .in("participant_id", participantIds)
+      .eq("scheduled_shifts.shift_date", date)
+      .eq("scheduled_shifts.is_cancelled", false);
+
+    if (error) {
+      console.error("Error checking schedule conflicts:", error);
+      alert(error.message);
+      return false;
+    }
+
+    const conflicts = (data || []).filter((row) => {
+      if (excludeScheduleId && row.scheduled_shift_id === excludeScheduleId) {
+        return false;
+      }
+
+      const shift = row.scheduled_shifts;
+
+      if (!shift) return false;
+
+      const existingStartAt = buildConflictDateTime(
+        shift.shift_date,
+        shift.start_time
+      );
+      const existingEndAt = buildConflictDateTime(shift.shift_date, shift.end_time);
+
+      if (!existingStartAt || !existingEndAt) return false;
+
+      return doTimeRangesOverlap(
+        currentStartAt,
+        currentEndAt,
+        existingStartAt,
+        existingEndAt
+      );
+    });
+
+    if (conflicts.length === 0) {
+      return true;
+    }
+
+    const conflictMessage = conflicts
+      .slice(0, 8)
+      .map((row) => {
+        const shift = row.scheduled_shifts;
+        const participantName = getParticipantDisplayName(row.participant_id);
+
+        return `${participantName}\n${shift.title || "Untitled Schedule"}: ${String(
+          shift.start_time
+        ).slice(0, 5)} - ${String(shift.end_time).slice(0, 5)}`;
+      })
+      .join("\n\n");
+
+    alert(
+      `Schedule conflict found.\n\nA participant is already scheduled during this time.\n\n${conflictMessage}\n\nPlease adjust the time or remove the participant before saving.`
+    );
+
+    return false;
+  }
+
   async function handleCopySchedule(event) {
     event.preventDefault();
 
@@ -537,6 +683,20 @@ function ScheduleDetailPage() {
     if (!copyForm.newDate) {
       alert("Please choose a new date for the copied schedule.");
       return;
+    }
+
+    if (copyForm.copyParticipants) {
+      const participantIdsToCopy =
+        schedule.scheduled_shift_participants?.map((row) => row.participant_id) || [];
+
+      const noScheduleConflicts = await checkParticipantScheduleConflicts({
+        participantIds: participantIdsToCopy,
+        date: copyForm.newDate,
+        startTime: schedule.start_time,
+        endTime: schedule.end_time,
+      });
+
+      if (!noScheduleConflicts) return;
     }
 
     const confirmed = window.confirm(
@@ -612,9 +772,9 @@ function ScheduleDetailPage() {
           start_time: block.start_time,
           end_time: block.end_time,
           notes: block.notes || null,
-        })) || [];       
-        
-        if (serviceBlockRows.length > 0) {
+        })) || [];
+
+      if (serviceBlockRows.length > 0) {
         const { error: serviceBlocksError } = await supabase
           .from("scheduled_service_blocks")
           .insert(serviceBlockRows);
@@ -698,6 +858,16 @@ function ScheduleDetailPage() {
       alert("Please select a participant to add.");
       return;
     }
+
+    const noScheduleConflicts = await checkParticipantScheduleConflicts({
+      participantIds: [selectedParticipantToAdd],
+      date: schedule.shift_date,
+      startTime: schedule.start_time,
+      endTime: schedule.end_time,
+      excludeScheduleId: schedule.id,
+    });
+
+    if (!noScheduleConflicts) return;
 
     setAddingParticipant(true);
 
@@ -998,96 +1168,98 @@ function ScheduleDetailPage() {
       )}
 
       {showCopyForm && (
-        <Card>
-          <div className="page__header">
-            <div>
-              <p className="eyebrow">Copy Schedule</p>
-              <h3>Create a Copy</h3>
-              <p className="muted">
-                Copy this schedule to another date. You can review and adjust
-                the new schedule after it is created.
-              </p>
-            </div>
+        <div ref={copyFormRef}>
+          <Card>
+            <div className="page__header">
+              <div>
+                <p className="eyebrow">Copy Schedule</p>
+                <h3>Create a Copy</h3>
+                <p className="muted">
+                  Copy this schedule to another date. You can review and adjust
+                  the new schedule after it is created.
+                </p>
+              </div>
 
-            <Button variant="ghost" onClick={closeCopyForm}>
-              <X size={17} />
-              Close
-            </Button>
-          </div>
-
-          <form onSubmit={handleCopySchedule}>
-            <div className="form-grid">
-              <Input
-                id="copy-date"
-                label="New Date"
-                type="date"
-                value={copyForm.newDate}
-                onChange={(event) =>
-                  updateCopyField("newDate", event.target.value)
-                }
-                required
-              />
-
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={copyForm.copyParticipants}
-                  onChange={(event) =>
-                    updateCopyField("copyParticipants", event.target.checked)
-                  }
-                />
-                <span>Copy participants</span>
-              </label>
-
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={copyForm.copyServiceBlocks}
-                  onChange={(event) =>
-                    updateCopyField("copyServiceBlocks", event.target.checked)
-                  }
-                />
-                <span>Copy service blocks</span>
-              </label>
-
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={copyForm.copyBlockStaffAssignments}
-                  onChange={(event) =>
-                    updateCopyField(
-                      "copyBlockStaffAssignments",
-                      event.target.checked
-                    )
-                  }
-                />
-                <span>Copy staff assignments for service blocks</span>
-              </label>
-
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={copyForm.copyLocationAndNotes}
-                  onChange={(event) =>
-                    updateCopyField("copyLocationAndNotes", event.target.checked)
-                  }
-                />
-                <span>Copy location and notes</span>
-              </label>
-            </div>
-
-            <div className="form-actions">
-              <Button type="submit" disabled={copying}>
-                <Copy size={17} />
-                {copying ? "Copying..." : "Copy Schedule"}
-              </Button>
-
-              <Button type="button" variant="secondary" onClick={closeCopyForm}>
-                Cancel
+              <Button variant="ghost" onClick={closeCopyForm}>
+                <X size={17} />
+                Close
               </Button>
             </div>
-          </form>
-        </Card>
+
+            <form onSubmit={handleCopySchedule}>
+              <div className="form-grid">
+                <Input
+                  id="copy-date"
+                  label="New Date"
+                  type="date"
+                  value={copyForm.newDate}
+                  onChange={(event) =>
+                    updateCopyField("newDate", event.target.value)
+                  }
+                  required
+                />
+
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={copyForm.copyParticipants}
+                    onChange={(event) =>
+                      updateCopyField("copyParticipants", event.target.checked)
+                    }
+                  />
+                  <span>Copy participants</span>
+                </label>
+
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={copyForm.copyServiceBlocks}
+                    onChange={(event) =>
+                      updateCopyField("copyServiceBlocks", event.target.checked)
+                    }
+                  />
+                  <span>Copy service blocks</span>
+                </label>
+
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={copyForm.copyBlockStaffAssignments}
+                    onChange={(event) =>
+                      updateCopyField(
+                        "copyBlockStaffAssignments",
+                        event.target.checked
+                      )
+                    }
+                  />
+                  <span>Copy staff assignments for service blocks</span>
+                </label>
+
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={copyForm.copyLocationAndNotes}
+                    onChange={(event) =>
+                      updateCopyField("copyLocationAndNotes", event.target.checked)
+                    }
+                  />
+                  <span>Copy location and notes</span>
+                </label>
+              </div>
+
+              <div className="form-actions">
+                <Button type="submit" disabled={copying}>
+                  <Copy size={17} />
+                  {copying ? "Copying..." : "Copy Schedule"}
+                </Button>
+
+                <Button type="button" variant="secondary" onClick={closeCopyForm}>
+                  Cancel
+                </Button>
+              </div>
+            </form>
+          </Card>
+        </div>
       )}
 
       <div className="stats-grid">
@@ -1116,7 +1288,9 @@ function ScheduleDetailPage() {
           <h3 className="stat__value">{formatHours(serviceSummary.total)}</h3>
         </Card>
       </div>
-      <div className="detail-grid">        <Card>
+
+      <div className="detail-grid">
+        <Card>
           <div className="card-header">
             <div>
               <p className="eyebrow">Main Shift</p>
@@ -1179,244 +1353,248 @@ function ScheduleDetailPage() {
           </div>
 
           {schedule.scheduled_service_blocks?.length === 0 ? (
-  <p className="muted">No service blocks have been added yet.</p>
-) : (
-  <div className="service-block-list service-block-list--detail">
-    {schedule.scheduled_service_blocks.map((block) => (
-      <div key={block.id} className="service-block-card service-block-card--detail">
-        <div className="service-block-card__header">
-          <div>
-            <h4>{block.service_categories?.name || "Service"}</h4>
-            <p className="muted">
-              {formatTime(block.start_time)} - {formatTime(block.end_time)}
-            </p>
-          </div>
+            <p className="muted">No service blocks have been added yet.</p>
+          ) : (
+            <div className="service-block-list service-block-list--detail">
+              {schedule.scheduled_service_blocks.map((block) => (
+                <div
+                  key={block.id}
+                  className="service-block-card service-block-card--detail"
+                >
+                  <div className="service-block-card__header">
+                    <div>
+                      <h4>{block.service_categories?.name || "Service"}</h4>
+                      <p className="muted">
+                        {formatTime(block.start_time)} -{" "}
+                        {formatTime(block.end_time)}
+                      </p>
+                    </div>
 
-          <Badge variant="default">
-            {formatHours(calculateHours(block.start_time, block.end_time))}
-          </Badge>
-        </div>
+                    <Badge variant="default">
+                      {formatHours(calculateHours(block.start_time, block.end_time))}
+                    </Badge>
+                  </div>
 
-        {block.lesson_topics?.name && (
-          <p className="muted">
-            Detail: {block.lesson_topics.name}
-          </p>
-        )}
+                  {block.lesson_topics?.name && (
+                    <p className="muted">Detail: {block.lesson_topics.name}</p>
+                  )}
 
-        <div className="service-block-meta">
-          <span>Coach / Staff</span>
-          <strong>
-            {block.staff_members?.full_name ||
-              schedule.staff_members?.full_name ||
-              "Staff"}
-          </strong>
-        </div>
+                  <div className="service-block-meta">
+                    <span>Coach / Staff</span>
+                    <strong>
+                      {block.staff_members?.full_name ||
+                        schedule.staff_members?.full_name ||
+                        "Staff"}
+                    </strong>
+                  </div>
 
-        {block.notes && <p className="muted">{block.notes}</p>}
-      </div>
-    ))}
-  </div>
-)}
+                  {block.notes && <p className="muted">{block.notes}</p>}
+                </div>
+              ))}
+            </div>
+          )}
         </Card>
       </div>
 
       {showManageBlocksForm && (
-        <Card>
-          <div className="page__header">
-            <div>
-              <p className="eyebrow">Service Blocks</p>
-              <h3>Manage Service Blocks</h3>
-              <p className="muted">
-                Update the service blocks for this schedule. After saving, the
-                service hours for existing attendance records will be refreshed.
-              </p>
+        <div ref={manageBlocksFormRef}>
+          <Card>
+            <div className="page__header">
+              <div>
+                <p className="eyebrow">Service Blocks</p>
+                <h3>Manage Service Blocks</h3>
+                <p className="muted">
+                  Update the service blocks for this schedule. After saving, the
+                  service hours for existing attendance records will be refreshed.
+                </p>
+              </div>
+
+              <Button variant="ghost" onClick={closeManageBlocksForm}>
+                <X size={17} />
+                Close
+              </Button>
             </div>
 
-            <Button variant="ghost" onClick={closeManageBlocksForm}>
-              <X size={17} />
-              Close
-            </Button>
-          </div>
+            <form onSubmit={handleSaveServiceBlocks}>
+              <div className="service-block-list">
+                {serviceBlockForms.map((block, index) => {
+                  if (block.isNew && block.markedForDelete) return null;
 
-          <form onSubmit={handleSaveServiceBlocks}>
-            <div className="service-block-list">
-              {serviceBlockForms.map((block, index) => {
-                if (block.isNew && block.markedForDelete) return null;
+                  return (
+                    <div
+                      key={block.id || `new-${index}`}
+                      className={
+                        block.markedForDelete
+                          ? "service-block-card service-block-card--deleted"
+                          : "service-block-card"
+                      }
+                    >
+                      <div className="service-block-card__header">
+                        <h4>
+                          {block.markedForDelete
+                            ? "Service Block Marked for Removal"
+                            : `Service Block ${index + 1}`}
+                        </h4>
 
-                return (
-                  <div
-                    key={block.id || `new-${index}`}
-                    className={
-                      block.markedForDelete
-                        ? "service-block-card service-block-card--deleted"
-                        : "service-block-card"
-                    }
-                  >
-                    <div className="service-block-card__header">
-                      <h4>
-                        {block.markedForDelete
-                          ? "Service Block Marked for Removal"
-                          : `Service Block ${index + 1}`}
-                      </h4>
+                        {block.markedForDelete ? (
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            onClick={() => restoreManagedBlock(index)}
+                          >
+                            Restore
+                          </Button>
+                        ) : (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            onClick={() => removeManagedBlock(index)}
+                          >
+                            <Trash2 size={16} />
+                            Remove
+                          </Button>
+                        )}
+                      </div>
 
-                      {block.markedForDelete ? (
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          onClick={() => restoreManagedBlock(index)}
-                        >
-                          Restore
-                        </Button>
-                      ) : (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          onClick={() => removeManagedBlock(index)}
-                        >
-                          <Trash2 size={16} />
-                          Remove
-                        </Button>
+                      {!block.markedForDelete && (
+                        <>
+                          <div className="form-grid">
+                            <Input
+                              id={`managed-start-${index}`}
+                              label="Block Start"
+                              type="time"
+                              value={block.start_time}
+                              onChange={(event) =>
+                                updateManagedBlock(
+                                  index,
+                                  "start_time",
+                                  event.target.value
+                                )
+                              }
+                              required
+                            />
+
+                            <Input
+                              id={`managed-end-${index}`}
+                              label="Block End"
+                              type="time"
+                              value={block.end_time}
+                              onChange={(event) =>
+                                updateManagedBlock(
+                                  index,
+                                  "end_time",
+                                  event.target.value
+                                )
+                              }
+                              required
+                            />
+
+                            <Select
+                              id={`managed-category-${index}`}
+                              label="Service Category"
+                              value={block.service_category_id}
+                              onChange={(event) =>
+                                updateManagedBlock(
+                                  index,
+                                  "service_category_id",
+                                  event.target.value
+                                )
+                              }
+                              required
+                            >
+                              <option value="">Select category</option>
+                              {serviceCategories.map((category) => (
+                                <option key={category.id} value={category.id}>
+                                  {category.name}
+                                </option>
+                              ))}
+                            </Select>
+
+                            <Select
+                              id={`managed-topic-${index}`}
+                              label="Lesson Topic / Detail"
+                              value={block.lesson_topic_id}
+                              onChange={(event) =>
+                                updateManagedBlock(
+                                  index,
+                                  "lesson_topic_id",
+                                  event.target.value
+                                )
+                              }
+                            >
+                              <option value="">Optional</option>
+                              {lessonTopics.map((topic) => (
+                                <option key={topic.id} value={topic.id}>
+                                  {topic.name}
+                                </option>
+                              ))}
+                            </Select>
+
+                            <Select
+                              id={`managed-staff-${index}`}
+                              label="Coach / Staff"
+                              value={block.staff_member_id}
+                              onChange={(event) =>
+                                updateManagedBlock(
+                                  index,
+                                  "staff_member_id",
+                                  event.target.value
+                                )
+                              }
+                            >
+                              <option value="">Use primary shift lead</option>
+                              {staffMembers.map((staff) => (
+                                <option key={staff.id} value={staff.id}>
+                                  {staff.full_name}
+                                </option>
+                              ))}
+                            </Select>
+                          </div>
+
+                          <label className="field field--full">
+                            <span className="field__label">Block Notes</span>
+                            <textarea
+                              className="input textarea"
+                              value={block.notes}
+                              onChange={(event) =>
+                                updateManagedBlock(
+                                  index,
+                                  "notes",
+                                  event.target.value
+                                )
+                              }
+                              placeholder="Optional notes for this service block..."
+                            />
+                          </label>
+                        </>
                       )}
                     </div>
+                  );
+                })}
+              </div>
 
-                    {!block.markedForDelete && (
-                      <>
-                        <div className="form-grid">
-                          <Input
-                            id={`managed-start-${index}`}
-                            label="Block Start"
-                            type="time"
-                            value={block.start_time}
-                            onChange={(event) =>
-                              updateManagedBlock(
-                                index,
-                                "start_time",
-                                event.target.value
-                              )
-                            }
-                            required
-                          />
+              <div className="form-actions">
+                <Button type="button" variant="secondary" onClick={addManagedBlock}>
+                  <Plus size={17} />
+                  Add Block
+                </Button>
 
-                          <Input
-                            id={`managed-end-${index}`}
-                            label="Block End"
-                            type="time"
-                            value={block.end_time}
-                            onChange={(event) =>
-                              updateManagedBlock(
-                                index,
-                                "end_time",
-                                event.target.value
-                              )
-                            }
-                            required
-                          />
+                <Button type="submit" disabled={savingBlocks}>
+                  <Save size={17} />
+                  {savingBlocks ? "Saving..." : "Save Blocks"}
+                </Button>
 
-                          <Select
-                            id={`managed-category-${index}`}
-                            label="Service Category"
-                            value={block.service_category_id}
-                            onChange={(event) =>
-                              updateManagedBlock(
-                                index,
-                                "service_category_id",
-                                event.target.value
-                              )
-                            }
-                            required
-                          >
-                            <option value="">Select category</option>
-                            {serviceCategories.map((category) => (
-                              <option key={category.id} value={category.id}>
-                                {category.name}
-                              </option>
-                            ))}
-                          </Select>
-
-                          <Select
-                            id={`managed-topic-${index}`}
-                            label="Lesson Topic / Detail"
-                            value={block.lesson_topic_id}
-                            onChange={(event) =>
-                              updateManagedBlock(
-                                index,
-                                "lesson_topic_id",
-                                event.target.value
-                              )
-                            }
-                          >
-                            <option value="">Optional</option>
-                            {lessonTopics.map((topic) => (
-                              <option key={topic.id} value={topic.id}>
-                                {topic.name}
-                              </option>
-                            ))}
-                          </Select>
-
-                          <Select
-                            id={`managed-staff-${index}`}
-                            label="Coach / Staff"
-                            value={block.staff_member_id}
-                            onChange={(event) =>
-                              updateManagedBlock(
-                                index,
-                                "staff_member_id",
-                                event.target.value
-                              )
-                            }
-                          >
-                            <option value="">Use primary shift lead</option>
-                            {staffMembers.map((staff) => (
-                              <option key={staff.id} value={staff.id}>
-                                {staff.full_name}
-                              </option>
-                            ))}
-                          </Select>
-                        </div>
-
-                        <label className="field field--full">
-                          <span className="field__label">Block Notes</span>
-                          <textarea
-                            className="input textarea"
-                            value={block.notes}
-                            onChange={(event) =>
-                              updateManagedBlock(
-                                index,
-                                "notes",
-                                event.target.value
-                              )
-                            }
-                            placeholder="Optional notes for this service block..."
-                          />
-                        </label>
-                      </>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="form-actions">
-              <Button type="button" variant="secondary" onClick={addManagedBlock}>
-                <Plus size={17} />
-                Add Block
-              </Button>
-
-              <Button type="submit" disabled={savingBlocks}>
-                <Save size={17} />
-                {savingBlocks ? "Saving..." : "Save Blocks"}
-              </Button>
-
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={closeManageBlocksForm}
-              >
-                Cancel
-              </Button>
-            </div>
-          </form>
-        </Card>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={closeManageBlocksForm}
+                >
+                  Cancel
+                </Button>
+              </div>
+            </form>
+          </Card>
+        </div>
       )}
 
       <Card>
@@ -1487,7 +1665,11 @@ function ScheduleDetailPage() {
         </div>
 
         {showAddParticipantForm && (
-          <form onSubmit={handleAddParticipant} className="inline-form">
+          <form
+            ref={addParticipantFormRef}
+            onSubmit={handleAddParticipant}
+            className="inline-form"
+          >
             <div className="toolbar toolbar--wrap">
               <div className="search-box">
                 <Search size={18} />
@@ -1706,4 +1888,3 @@ function ScheduleDetailPage() {
 }
 
 export default ScheduleDetailPage;
-

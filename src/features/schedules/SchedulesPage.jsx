@@ -13,7 +13,6 @@ import { Link } from "react-router-dom";
 import { supabase } from "../../lib/supabaseClient";
 import Card from "../../components/ui/Card";
 import Button from "../../components/ui/Button";
-import Input from "../../components/ui/Input";
 import Select from "../../components/ui/Select";
 import Badge from "../../components/ui/Badge";
 
@@ -119,11 +118,24 @@ function SchedulesPage() {
     const value = search.trim().toLowerCase();
 
     return schedules.filter((schedule) => {
+      const participantText =
+        schedule.scheduled_shift_participants
+          ?.map((row) => {
+            const participant = row.participants;
+            return `${participant?.participant_code || ""} ${
+              participant?.first_name || ""
+            } ${participant?.last_name || ""}`;
+          })
+          .join(" ")
+          .toLowerCase() || "";
+
       const matchesSearch =
         !value ||
         schedule.title?.toLowerCase().includes(value) ||
         schedule.programs?.name?.toLowerCase().includes(value) ||
         schedule.staff_members?.full_name?.toLowerCase().includes(value) ||
+        schedule.location?.toLowerCase().includes(value) ||
+        participantText.includes(value) ||
         schedule.scheduled_service_blocks?.some((block) =>
           block.service_categories?.name?.toLowerCase().includes(value)
         );
@@ -197,7 +209,7 @@ function SchedulesPage() {
   function formatTime(value) {
     if (!value) return "-";
 
-    const [hour, minute] = value.split(":");
+    const [hour, minute] = String(value).split(":");
     const date = new Date();
     date.setHours(Number(hour), Number(minute), 0, 0);
 
@@ -209,6 +221,25 @@ function SchedulesPage() {
 
   function getWeekLabel() {
     return `${formatShortDate(weekStart)} - ${formatShortDate(weekEnd)}`;
+  }
+
+  function getParticipantPreview(schedule) {
+    const participants = schedule.scheduled_shift_participants || [];
+
+    if (participants.length === 0) return "No participants";
+
+    const preview = participants
+      .slice(0, 3)
+      .map((row) => {
+        const participant = row.participants;
+        return `${participant?.participant_code || ""}`.trim();
+      })
+      .filter(Boolean)
+      .join(", ");
+
+    if (participants.length <= 3) return preview;
+
+    return `${preview} +${participants.length - 3} more`;
   }
 
   return (
@@ -267,7 +298,7 @@ function SchedulesPage() {
             <input
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search by title, program, coach, or category..."
+              placeholder="Search title, program, coach, participant, or category..."
             />
           </div>
 
@@ -363,6 +394,8 @@ function SchedulesPage() {
                             </span>
 
                             <span>{schedule.location || "No location"}</span>
+
+                            <span>{getParticipantPreview(schedule)}</span>
                           </div>
                         </div>
 

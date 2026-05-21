@@ -9,17 +9,59 @@ function todayDateString() {
   return `${year}-${month}-${day}`;
 }
 
+function addDaysToDateString(dateString, days) {
+  const [year, month, day] = dateString.split("-").map(Number);
+  const date = new Date(year, month - 1, day);
+
+  date.setDate(date.getDate() + days);
+
+  const nextYear = date.getFullYear();
+  const nextMonth = String(date.getMonth() + 1).padStart(2, "0");
+  const nextDay = String(date.getDate()).padStart(2, "0");
+
+  return `${nextYear}-${nextMonth}-${nextDay}`;
+}
+
 function buildDateTime(dateString, timeString) {
   if (!dateString || !timeString) return null;
 
   const [year, month, day] = dateString.split("-").map(Number);
-  const [hour, minute] = timeString.split(":").map(Number);
+  const [hour, minute] = String(timeString).split(":").map(Number);
 
   return new Date(year, month - 1, day, hour, minute, 0, 0);
 }
 
+function buildDateTimeRange(dateString, startTimeString, endTimeString) {
+  const startAt = buildDateTime(dateString, startTimeString);
+  let endAt = buildDateTime(dateString, endTimeString);
+
+  if (startAt && endAt && endAt <= startAt) {
+    endAt = new Date(endAt.getTime() + 24 * 60 * 60 * 1000);
+  }
+
+  return {
+    startAt,
+    endAt,
+  };
+}
+
+function shouldSkipStatus(status) {
+  return [
+    "present",
+    "late",
+    "absent",
+    "excused",
+    "cancelled",
+    "make_up",
+    "clocked_in",
+    "clocked_out",
+  ].includes(status);
+}
+
 export async function autoMarkAbsencesForEndedShifts() {
   const today = todayDateString();
+  const yesterday = addDaysToDateString(today, -1);
+  const tomorrow = addDaysToDateString(today, 1);
   const now = new Date();
 
   const { data: scheduledRows, error: scheduleError } = await supabase
@@ -40,7 +82,8 @@ export async function autoMarkAbsencesForEndedShifts() {
       )
     `
     )
-    .eq("scheduled_shifts.shift_date", today)
+    .gte("scheduled_shifts.shift_date", yesterday)
+    .lte("scheduled_shifts.shift_date", tomorrow)
     .eq("scheduled_shifts.is_cancelled", false);
 
   if (scheduleError) {
@@ -57,19 +100,17 @@ export async function autoMarkAbsencesForEndedShifts() {
 
     if (!shift) return false;
 
-    const shiftEndAt = buildDateTime(shift.shift_date, shift.end_time);
+    if (shouldSkipStatus(row.status)) return false;
 
-    if (!shiftEndAt) return false;
+    const range = buildDateTimeRange(
+      shift.shift_date,
+      shift.start_time,
+      shift.end_time
+    );
 
-    if (now <= shiftEndAt) return false;
+    if (!range.startAt || !range.endAt) return false;
 
-    if (row.status === "present") return false;
-    if (row.status === "late") return false;
-    if (row.status === "absent") return false;
-    if (row.status === "excused") return false;
-    if (row.status === "cancelled") return false;
-
-    return true;
+    return now > range.endAt;
   });
 
   if (endedScheduledRows.length === 0) {
@@ -80,11 +121,12 @@ export async function autoMarkAbsencesForEndedShifts() {
     };
   }
 
+  const scheduleIds = endedScheduledRows.map((row) => row.scheduled_shift_id);
+
   const { data: existingAttendance, error: attendanceError } = await supabase
     .from("attendance_records")
     .select("id, participant_id, scheduled_shift_id")
-    .eq("attendance_date", today)
-    .not("scheduled_shift_id", "is", null);
+    .in("scheduled_shift_id", scheduleIds);
 
   if (attendanceError) {
     console.error("Auto absence attendance error:", attendanceError);
@@ -114,15 +156,34 @@ export async function autoMarkAbsencesForEndedShifts() {
     };
   }
 
-  const attendanceRows = rowsToMarkAbsent.map((row) => ({
-    participant_id: row.participant_id,
-    scheduled_shift_id: row.scheduled_shift_id,
-    attendance_date: today,
-    status: "absent",
-    clock_status: "not_started",
-    manually_adjusted: false,
-    adjustment_reason: null,
-  }));
+  const attendanceRows = rowsToMarkAbsent.map((row) => {
+    const shift = row.scheduled_shifts;
+
+    const range = buildDateTimeRange(
+      shift.shift_date,
+      shift.start_time,
+      shift.end_time
+    );
+
+    return {
+      participant_id: row.participant_id,
+      scheduled_shift_id: row.scheduled_shift_id,
+      clock_session_id: null,
+      attendance_date: shift.shift_date,
+      clock_in_at: null,
+      clock_out_at: null,
+      happy_score_in: null,
+      happy_score_out: null,
+      status: "absent",
+      clock_status: "not_started",
+      scheduled_start_at: range.startAt ? range.startAt.toISOString() : null,
+      scheduled_end_at: range.endAt ? range.endAt.toISOString() : null,
+      arrival_delta_minutes: null,
+      grace_period_minutes: 15,
+      manually_adjusted: false,
+      adjustment_reason: null,
+    };
+  });
 
   const { error: insertError } = await supabase
     .from("attendance_records")

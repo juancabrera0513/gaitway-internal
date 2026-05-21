@@ -377,6 +377,128 @@ function ScheduleBuilderPage() {
     setSelectedParticipantIds([]);
   }
 
+  function buildConflictDateTime(dateString, timeString) {
+    if (!dateString || !timeString) return null;
+
+    const [year, month, day] = dateString.split("-").map(Number);
+    const [hour, minute] = timeString.split(":").map(Number);
+
+    return new Date(year, month - 1, day, hour, minute, 0, 0);
+  }
+
+  function doTimeRangesOverlap(startA, endA, startB, endB) {
+    return startA < endB && startB < endA;
+  }
+
+  function getParticipantDisplayName(participantId) {
+    const participant = participants.find((item) => item.id === participantId);
+
+    if (!participant) return "Unknown participant";
+
+    return `${participant.participant_code} - ${participant.first_name} ${participant.last_name}`;
+  }
+
+  async function checkParticipantScheduleConflicts() {
+    if (isProtectedEdit) {
+      return true;
+    }
+
+    if (!form.shift_date || !form.start_time || !form.end_time) {
+      return true;
+    }
+
+    if (selectedParticipantIds.length === 0) {
+      return true;
+    }
+
+    const currentStartAt = buildConflictDateTime(
+      form.shift_date,
+      form.start_time
+    );
+    const currentEndAt = buildConflictDateTime(form.shift_date, form.end_time);
+
+    if (!currentStartAt || !currentEndAt) {
+      return true;
+    }
+
+    const { data, error } = await supabase
+      .from("scheduled_shift_participants")
+      .select(
+        `
+        id,
+        participant_id,
+        scheduled_shift_id,
+        scheduled_shifts!inner (
+          id,
+          title,
+          shift_date,
+          start_time,
+          end_time,
+          is_cancelled
+        )
+      `
+      )
+      .in("participant_id", selectedParticipantIds)
+      .eq("scheduled_shifts.shift_date", form.shift_date)
+      .eq("scheduled_shifts.is_cancelled", false);
+
+    if (error) {
+      console.error("Error checking schedule conflicts:", error);
+      alert(error.message);
+      return false;
+    }
+
+    const conflicts = (data || []).filter((row) => {
+      if (isEditMode && row.scheduled_shift_id === scheduleId) {
+        return false;
+      }
+
+      const shift = row.scheduled_shifts;
+
+      if (!shift) return false;
+
+      const existingStartAt = buildConflictDateTime(
+        shift.shift_date,
+        normalizeTime(shift.start_time)
+      );
+      const existingEndAt = buildConflictDateTime(
+        shift.shift_date,
+        normalizeTime(shift.end_time)
+      );
+
+      if (!existingStartAt || !existingEndAt) return false;
+
+      return doTimeRangesOverlap(
+        currentStartAt,
+        currentEndAt,
+        existingStartAt,
+        existingEndAt
+      );
+    });
+
+    if (conflicts.length === 0) {
+      return true;
+    }
+
+    const conflictMessage = conflicts
+      .slice(0, 8)
+      .map((row) => {
+        const shift = row.scheduled_shifts;
+        const participantName = getParticipantDisplayName(row.participant_id);
+
+        return `${participantName}\n${shift.title || "Untitled Schedule"}: ${normalizeTime(
+          shift.start_time
+        )} - ${normalizeTime(shift.end_time)}`;
+      })
+      .join("\n\n");
+
+    alert(
+      `Schedule conflict found.\n\nA participant is already scheduled during this time.\n\n${conflictMessage}\n\nPlease adjust the time or remove the participant before saving.`
+    );
+
+    return false;
+  }
+
   function validateForm() {
     if (!form.title.trim()) {
       alert("Schedule title is required.");
@@ -446,6 +568,10 @@ function ScheduleBuilderPage() {
     event.preventDefault();
 
     if (!validateForm()) return;
+
+    const noScheduleConflicts = await checkParticipantScheduleConflicts();
+
+    if (!noScheduleConflicts) return;
 
     setSaving(true);
 
@@ -521,7 +647,8 @@ function ScheduleBuilderPage() {
         return;
       }
     }
-        setSaving(false);
+
+    setSaving(false);
     navigate(`/schedules/${targetScheduleId}`);
   }
 

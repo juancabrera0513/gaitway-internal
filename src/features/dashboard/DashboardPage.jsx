@@ -1,5 +1,11 @@
-import { useEffect, useState } from "react";
-import { CalendarDays, Clock, RefreshCcw, UserCheck, UserX } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
+import {
+  CalendarDays,
+  Clock,
+  RefreshCcw,
+  TimerReset,
+} from "lucide-react";
 import { supabase } from "../../lib/supabaseClient";
 import { autoMarkAbsencesForEndedShifts } from "../../lib/attendanceAutomation";
 import Card from "../../components/ui/Card";
@@ -17,8 +23,16 @@ function DashboardPage() {
   });
 
   const [todaySchedules, setTodaySchedules] = useState([]);
-  const [activeRecords, setActiveRecords] = useState([]);
+  const [openSessions, setOpenSessions] = useState([]);
   const [loading, setLoading] = useState(true);
+
+  const openParticipantIds = useMemo(() => {
+    return new Set(
+      openSessions
+        .filter((session) => session.status === "open")
+        .map((session) => session.participant_id)
+    );
+  }, [openSessions]);
 
   useEffect(() => {
     document.title = "Dashboard | GaitWay Internal";
@@ -48,7 +62,7 @@ function DashboardPage() {
 
     const [
       scheduledParticipantsResult,
-      activeRecordsResult,
+      openSessionsResult,
       attendanceTodayResult,
       schedulesResult,
     ] = await Promise.all([
@@ -69,26 +83,26 @@ function DashboardPage() {
         .eq("scheduled_shifts.is_cancelled", false),
 
       supabase
-        .from("attendance_records")
+        .from("participant_clock_sessions")
         .select(
           `
           id,
           participant_id,
-          scheduled_shift_id,
+          session_date,
           clock_in_at,
           happy_score_in,
           status,
           participants (
             participant_code,
             first_name,
-            last_name
-          ),
-          scheduled_shifts (
-            title
+            last_name,
+            programs (
+              name
+            )
           )
         `
         )
-        .eq("clock_status", "clocked_in")
+        .in("status", ["open", "needs_review"])
         .order("clock_in_at", { ascending: false }),
 
       supabase
@@ -115,6 +129,7 @@ function DashboardPage() {
           ),
           scheduled_shift_participants (
             id,
+            participant_id,
             status,
             participants (
               participant_code,
@@ -144,10 +159,10 @@ function DashboardPage() {
       );
     }
 
-    if (activeRecordsResult.error) {
-      console.error("Error loading active records:", activeRecordsResult.error);
+    if (openSessionsResult.error) {
+      console.error("Error loading open sessions:", openSessionsResult.error);
     } else {
-      setActiveRecords(activeRecordsResult.data || []);
+      setOpenSessions(openSessionsResult.data || []);
     }
 
     if (attendanceTodayResult.error) {
@@ -165,11 +180,11 @@ function DashboardPage() {
 
     const scheduledRows = scheduledParticipantsResult.data || [];
     const attendanceRows = attendanceTodayResult.data || [];
-    const activeRows = activeRecordsResult.data || [];
+    const openRows = openSessionsResult.data || [];
 
     setStats({
       scheduledToday: scheduledRows.length,
-      clockedIn: activeRows.length,
+      clockedIn: openRows.filter((session) => session.status === "open").length,
       present: attendanceRows.filter((record) => record.status === "present")
         .length,
       late: attendanceRows.filter((record) => record.status === "late").length,
@@ -201,10 +216,27 @@ function DashboardPage() {
       }).format(date);
     }
 
+    const date = new Date(value);
+
+    if (Number.isNaN(date.getTime())) return "-";
+
     return new Intl.DateTimeFormat("en-US", {
       hour: "numeric",
       minute: "2-digit",
-    }).format(new Date(value));
+    }).format(date);
+  }
+
+  function calculateOpenHours(session) {
+    if (!session.clock_in_at) return "-";
+
+    const start = new Date(session.clock_in_at);
+    const end = new Date();
+
+    const diffMs = end.getTime() - start.getTime();
+
+    if (diffMs <= 0) return "0.00";
+
+    return (diffMs / 1000 / 60 / 60).toFixed(2);
   }
 
   function getStatusVariant(status) {
@@ -214,6 +246,9 @@ function DashboardPage() {
     if (status === "absent") return "danger";
     if (status === "excused") return "warning";
     if (status === "cancelled") return "danger";
+    if (status === "open") return "success";
+    if (status === "needs_review") return "warning";
+    if (status === "clocked_in") return "success";
 
     return "default";
   }
@@ -230,9 +265,19 @@ function DashboardPage() {
       clocked_in: "Clocked In",
       clocked_out: "Clocked Out",
       not_started: "Not Started",
+      open: "Open",
+      needs_review: "Needs Review",
     };
 
     return labels[status] || status;
+  }
+
+  function getDisplayedParticipantStatus(row) {
+    if (openParticipantIds.has(row.participant_id)) {
+      return "clocked_in";
+    }
+
+    return row.status;
   }
 
   return (
@@ -256,7 +301,7 @@ function DashboardPage() {
         </Card>
 
         <Card>
-          <p className="stat__label">Currently Clocked In</p>
+          <p className="stat__label">Currently Checked In</p>
           <h3 className="stat__value">{stats.clockedIn}</h3>
         </Card>
 
@@ -286,38 +331,43 @@ function DashboardPage() {
           <div className="card-header">
             <div>
               <p className="eyebrow">Live Operations</p>
-              <h3>Currently Clocked In</h3>
+              <h3>Open Clock Sessions</h3>
             </div>
 
-            <Badge variant="success">{activeRecords.length}</Badge>
+            <Link to="/open-clock-sessions">
+              <Button variant="secondary">
+                <TimerReset size={17} />
+                Review
+              </Button>
+            </Link>
           </div>
 
-          {activeRecords.length === 0 ? (
-            <p className="muted">No participants are currently clocked in.</p>
+          {openSessions.length === 0 ? (
+            <p className="muted">No participants are currently checked in.</p>
           ) : (
             <div className="active-list">
-              {activeRecords.map((record) => (
-                <div key={record.id} className="active-item">
+              {openSessions.map((session) => (
+                <div key={session.id} className="active-item">
                   <div>
                     <strong>
-                      {record.participants?.participant_code} ·{" "}
-                      {record.participants?.first_name}{" "}
-                      {record.participants?.last_name}
+                      {session.participants?.participant_code} ·{" "}
+                      {session.participants?.first_name}{" "}
+                      {session.participants?.last_name}
                     </strong>
 
                     <span>
-                      Clocked in at {formatTime(record.clock_in_at)} · Happy
-                      Score In: {record.happy_score_in ?? "-"}
+                      Checked in at {formatTime(session.clock_in_at)} · Happy
+                      Score In: {session.happy_score_in ?? "-"}
                     </span>
 
                     <span>
-                      {record.scheduled_shifts?.title ||
-                        "Unscheduled / Make-Up Shift"}
+                      Open for {calculateOpenHours(session)} hrs ·{" "}
+                      {session.participants?.programs?.name || "No program"}
                     </span>
                   </div>
 
-                  <Badge variant={getStatusVariant(record.status)}>
-                    {formatStatusLabel(record.status)}
+                  <Badge variant={getStatusVariant(session.status)}>
+                    {formatStatusLabel(session.status)}
                   </Badge>
                 </div>
               ))}
@@ -390,21 +440,28 @@ function DashboardPage() {
 
                   {schedule.scheduled_shift_participants?.length > 0 && (
                     <div className="dashboard-participant-list">
-                      {schedule.scheduled_shift_participants.map((row) => (
-                        <div key={row.id} className="dashboard-participant-row">
-                          <span>
-                            <strong>
-                              {row.participants?.participant_code}
-                            </strong>{" "}
-                            {row.participants?.first_name}{" "}
-                            {row.participants?.last_name}
-                          </span>
+                      {schedule.scheduled_shift_participants.map((row) => {
+                        const displayedStatus = getDisplayedParticipantStatus(row);
 
-                          <Badge variant={getStatusVariant(row.status)}>
-                            {formatStatusLabel(row.status)}
-                          </Badge>
-                        </div>
-                      ))}
+                        return (
+                          <div
+                            key={row.id}
+                            className="dashboard-participant-row"
+                          >
+                            <span>
+                              <strong>
+                                {row.participants?.participant_code}
+                              </strong>{" "}
+                              {row.participants?.first_name}{" "}
+                              {row.participants?.last_name}
+                            </span>
+
+                            <Badge variant={getStatusVariant(displayedStatus)}>
+                              {formatStatusLabel(displayedStatus)}
+                            </Badge>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
 

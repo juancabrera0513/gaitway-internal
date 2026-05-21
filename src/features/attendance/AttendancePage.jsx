@@ -1,6 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Edit, RefreshCcw, Search } from "lucide-react";
-import { useSearchParams } from "react-router-dom";
 import { supabase } from "../../lib/supabaseClient";
 import { autoMarkAbsencesForEndedShifts } from "../../lib/attendanceAutomation";
 import { recalculateAttendanceServiceHours } from "../../lib/serviceHours";
@@ -10,15 +9,7 @@ import Input from "../../components/ui/Input";
 import Select from "../../components/ui/Select";
 import Badge from "../../components/ui/Badge";
 
-const statusOptions = [
-  "scheduled",
-  "present",
-  "late",
-  "absent",
-  "make_up",
-  "excused",
-  "cancelled",
-];
+const statusOptions = ["present", "late", "absent", "make_up"];
 
 const emptyEditForm = {
   clock_in_at: "",
@@ -30,16 +21,11 @@ const emptyEditForm = {
 };
 
 function AttendancePage() {
-  const [searchParams, setSearchParams] = useSearchParams();
-  const initialScheduleFilter = searchParams.get("scheduleId") || "";
-
   const [records, setRecords] = useState([]);
   const [participants, setParticipants] = useState([]);
-  const [schedules, setSchedules] = useState([]);
 
   const [search, setSearch] = useState("");
   const [participantFilter, setParticipantFilter] = useState("");
-  const [scheduleFilter, setScheduleFilter] = useState(initialScheduleFilter);
   const [statusFilter, setStatusFilter] = useState("");
   const [dateFilter, setDateFilter] = useState("");
   const [loading, setLoading] = useState(true);
@@ -48,15 +34,21 @@ function AttendancePage() {
   const [editForm, setEditForm] = useState(emptyEditForm);
   const [saving, setSaving] = useState(false);
 
+  const editFormRef = useRef(null);
+
   useEffect(() => {
     document.title = "Attendance | GaitWay Internal";
     initAttendancePage();
   }, []);
 
   useEffect(() => {
-    const scheduleId = searchParams.get("scheduleId") || "";
-    setScheduleFilter(scheduleId);
-  }, [searchParams]);
+    if (editingRecord && editFormRef.current) {
+      editFormRef.current.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    }
+  }, [editingRecord]);
 
   async function initAttendancePage() {
     setLoading(true);
@@ -66,68 +58,61 @@ function AttendancePage() {
   }
 
   async function loadData() {
-    const [recordsResult, participantsResult, schedulesResult] =
-      await Promise.all([
-        supabase
-          .from("attendance_records")
-          .select(
-            `
-            id,
-            participant_id,
-            scheduled_shift_id,
-            attendance_date,
-            clock_in_at,
-            clock_out_at,
-            happy_score_in,
-            happy_score_out,
-            status,
-            clock_status,
-            manually_adjusted,
-            adjustment_reason,
-            created_at,
-            participants (
-              participant_code,
-              first_name,
-              last_name,
-              programs (
-                name
-              )
-            ),
-            scheduled_shifts (
-              title,
-              shift_date,
-              start_time,
-              end_time
-            ),
-            attendance_service_hours (
-              id,
-              service_date,
-              start_at,
-              end_at,
-              hours,
-              service_categories (
-                name
-              ),
-              lesson_topics (
-                name
-              )
-            )
+    const [recordsResult, participantsResult] = await Promise.all([
+      supabase
+        .from("attendance_records")
+        .select(
           `
+          id,
+          participant_id,
+          scheduled_shift_id,
+          attendance_date,
+          clock_in_at,
+          clock_out_at,
+          happy_score_in,
+          happy_score_out,
+          status,
+          clock_status,
+          manually_adjusted,
+          adjustment_reason,
+          created_at,
+          participants (
+            participant_code,
+            first_name,
+            last_name,
+            programs (
+              name
+            )
+          ),
+          scheduled_shifts (
+            title,
+            shift_date,
+            start_time,
+            end_time
+          ),
+          attendance_service_hours (
+            id,
+            service_date,
+            start_at,
+            end_at,
+            hours,
+            service_categories (
+              name
+            ),
+            lesson_topics (
+              name
+            )
           )
-          .order("created_at", { ascending: false }),
+        `
+        )
+        .order("created_at", { ascending: false }),
 
-        supabase
-          .from("participants")
-          .select("id, participant_code, first_name, last_name")
-          .eq("status", "active")
-          .order("participant_code", { ascending: true }),
-
-        supabase
-          .from("scheduled_shifts")
-          .select("id, title, shift_date, start_time, end_time")
-          .order("shift_date", { ascending: false })
-          .order("start_time", { ascending: true }),
-      ]);
+      supabase
+        .from("participants")
+        .select("id, participant_code, first_name, last_name")
+        .eq("status", "active")
+        .order("participant_code", { ascending: true }),
+    ]);
 
     if (recordsResult.error) {
       console.error("Error loading attendance:", recordsResult.error);
@@ -141,12 +126,6 @@ function AttendancePage() {
       alert(participantsResult.error.message);
     } else {
       setParticipants(participantsResult.data || []);
-    }
-
-    if (schedulesResult.error) {
-      console.error("Error loading schedules:", schedulesResult.error);
-    } else {
-      setSchedules(schedulesResult.data || []);
     }
   }
 
@@ -171,14 +150,10 @@ function AttendancePage() {
         !searchValue ||
         participant?.participant_code?.toLowerCase().includes(searchValue) ||
         fullName.includes(searchValue) ||
-        participant?.programs?.name?.toLowerCase().includes(searchValue) ||
-        record.scheduled_shifts?.title?.toLowerCase().includes(searchValue);
+        participant?.programs?.name?.toLowerCase().includes(searchValue);
 
       const matchesParticipant =
         !participantFilter || record.participant_id === participantFilter;
-
-      const matchesSchedule =
-        !scheduleFilter || record.scheduled_shift_id === scheduleFilter;
 
       const matchesStatus = !statusFilter || record.status === statusFilter;
 
@@ -187,19 +162,11 @@ function AttendancePage() {
       return (
         matchesSearch &&
         matchesParticipant &&
-        matchesSchedule &&
         matchesStatus &&
         matchesDate
       );
     });
-  }, [
-    records,
-    search,
-    participantFilter,
-    scheduleFilter,
-    statusFilter,
-    dateFilter,
-  ]);
+  }, [records, search, participantFilter, statusFilter, dateFilter]);
 
   function formatDate(value) {
     if (!value) return "-";
@@ -237,13 +204,6 @@ function AttendancePage() {
     }).format(date);
   }
 
-  function formatScheduleOption(schedule) {
-    const title = schedule.title || "Untitled Schedule";
-    const shortTitle = title.length > 32 ? `${title.slice(0, 32)}...` : title;
-
-    return `${schedule.shift_date || "-"} · ${shortTitle}`;
-  }
-
   function getServiceHoursTotal(record) {
     const rows = record.attendance_service_hours || [];
 
@@ -273,11 +233,11 @@ function AttendancePage() {
 
   function formatStatusLabel(status) {
     const labels = {
-      scheduled: "Scheduled",
       present: "Present",
       late: "Late",
       absent: "Absent",
       make_up: "Make-Up",
+      scheduled: "Scheduled",
       excused: "Excused",
       cancelled: "Cancelled",
       clocked_in: "Clocked In",
@@ -293,8 +253,6 @@ function AttendancePage() {
     if (status === "late") return "warning";
     if (status === "make_up") return "warning";
     if (status === "absent") return "danger";
-    if (status === "excused") return "warning";
-    if (status === "cancelled") return "danger";
 
     return "default";
   }
@@ -323,7 +281,7 @@ function AttendancePage() {
       clock_out_at: toDatetimeLocal(record.clock_out_at),
       happy_score_in: record.happy_score_in ?? "",
       happy_score_out: record.happy_score_out ?? "",
-      status: record.status || "scheduled",
+      status: statusOptions.includes(record.status) ? record.status : "present",
       adjustment_reason: record.adjustment_reason || "",
     });
   }
@@ -346,7 +304,7 @@ function AttendancePage() {
     if (!editingRecord) return;
 
     if (!editForm.adjustment_reason.trim()) {
-      alert("Please enter a reason for this manual adjustment.");
+      alert("Please enter a reason for this manual correction.");
       return;
     }
 
@@ -418,23 +376,11 @@ function AttendancePage() {
     await refreshAttendance();
   }
 
-  function handleScheduleFilterChange(value) {
-    setScheduleFilter(value);
-
-    if (value) {
-      setSearchParams({ scheduleId: value });
-    } else {
-      setSearchParams({});
-    }
-  }
-
   function clearFilters() {
     setSearch("");
     setParticipantFilter("");
-    setScheduleFilter("");
     setStatusFilter("");
     setDateFilter("");
-    setSearchParams({});
   }
 
   return (
@@ -458,7 +404,7 @@ function AttendancePage() {
             <input
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search by Client ID, name, program, or schedule..."
+              placeholder="Search by Client ID, name, or program..."
             />
           </div>
 
@@ -469,20 +415,6 @@ function AttendancePage() {
             value={dateFilter}
             onChange={(event) => setDateFilter(event.target.value)}
           />
-
-          <Select
-            id="schedule-filter"
-            label="Schedule"
-            value={scheduleFilter}
-            onChange={(event) => handleScheduleFilterChange(event.target.value)}
-          >
-            <option value="">All schedules</option>
-            {schedules.map((schedule) => (
-              <option key={schedule.id} value={schedule.id}>
-                {formatScheduleOption(schedule)}
-              </option>
-            ))}
-          </Select>
 
           <Select
             id="participant-filter"
@@ -524,116 +456,118 @@ function AttendancePage() {
       </Card>
 
       {editingRecord && (
-        <Card>
-          <div className="page__header">
-            <div>
-              <p className="eyebrow">Manual Correction</p>
-              <h3>
-                Edit Attendance: {editingRecord.participants?.participant_code} ·{" "}
-                {editingRecord.participants?.first_name}{" "}
-                {editingRecord.participants?.last_name}
-              </h3>
-            </div>
+        <div ref={editFormRef}>
+          <Card>
+            <div className="page__header">
+              <div>
+                <p className="eyebrow">Manual Correction</p>
+                <h3>
+                  Edit Attendance: {editingRecord.participants?.participant_code} ·{" "}
+                  {editingRecord.participants?.first_name}{" "}
+                  {editingRecord.participants?.last_name}
+                </h3>
+              </div>
 
-            <Button variant="ghost" onClick={closeEditForm}>
-              Cancel
-            </Button>
-          </div>
-
-          <form onSubmit={handleSaveEdit}>
-            <div className="form-grid">
-              <Input
-                id="edit-clock-in"
-                label="Clock In"
-                type="datetime-local"
-                value={editForm.clock_in_at}
-                onChange={(event) =>
-                  updateEditField("clock_in_at", event.target.value)
-                }
-              />
-
-              <Input
-                id="edit-clock-out"
-                label="Clock Out"
-                type="datetime-local"
-                value={editForm.clock_out_at}
-                onChange={(event) =>
-                  updateEditField("clock_out_at", event.target.value)
-                }
-              />
-
-              <Select
-                id="edit-happy-in"
-                label="Happy Score In"
-                value={editForm.happy_score_in}
-                onChange={(event) =>
-                  updateEditField("happy_score_in", event.target.value)
-                }
-              >
-                <option value="">None</option>
-                {Array.from({ length: 10 }, (_, index) => (
-                  <option key={index + 1} value={index + 1}>
-                    {index + 1}
-                  </option>
-                ))}
-              </Select>
-
-              <Select
-                id="edit-happy-out"
-                label="Happy Score Out"
-                value={editForm.happy_score_out}
-                onChange={(event) =>
-                  updateEditField("happy_score_out", event.target.value)
-                }
-              >
-                <option value="">None</option>
-                {Array.from({ length: 10 }, (_, index) => (
-                  <option key={index + 1} value={index + 1}>
-                    {index + 1}
-                  </option>
-                ))}
-              </Select>
-
-              <Select
-                id="edit-status"
-                label="Status"
-                value={editForm.status}
-                onChange={(event) =>
-                  updateEditField("status", event.target.value)
-                }
-              >
-                {statusOptions.map((status) => (
-                  <option key={status} value={status}>
-                    {formatStatusLabel(status)}
-                  </option>
-                ))}
-              </Select>
-            </div>
-
-            <label className="field field--full">
-              <span className="field__label">Adjustment Reason</span>
-              <textarea
-                className="input textarea"
-                value={editForm.adjustment_reason}
-                onChange={(event) =>
-                  updateEditField("adjustment_reason", event.target.value)
-                }
-                placeholder="Example: participant forgot to clock out, corrected by staff."
-                required
-              />
-            </label>
-
-            <div className="form-actions">
-              <Button type="submit" disabled={saving}>
-                {saving ? "Saving..." : "Save Correction"}
-              </Button>
-
-              <Button type="button" variant="secondary" onClick={closeEditForm}>
+              <Button variant="ghost" onClick={closeEditForm}>
                 Cancel
               </Button>
             </div>
-          </form>
-        </Card>
+
+            <form onSubmit={handleSaveEdit}>
+              <div className="form-grid">
+                <Input
+                  id="edit-clock-in"
+                  label="Clock In"
+                  type="datetime-local"
+                  value={editForm.clock_in_at}
+                  onChange={(event) =>
+                    updateEditField("clock_in_at", event.target.value)
+                  }
+                />
+
+                <Input
+                  id="edit-clock-out"
+                  label="Clock Out"
+                  type="datetime-local"
+                  value={editForm.clock_out_at}
+                  onChange={(event) =>
+                    updateEditField("clock_out_at", event.target.value)
+                  }
+                />
+
+                <Select
+                  id="edit-happy-in"
+                  label="Happy Score In"
+                  value={editForm.happy_score_in}
+                  onChange={(event) =>
+                    updateEditField("happy_score_in", event.target.value)
+                  }
+                >
+                  <option value="">None</option>
+                  {Array.from({ length: 10 }, (_, index) => (
+                    <option key={index + 1} value={index + 1}>
+                      {index + 1}
+                    </option>
+                  ))}
+                </Select>
+
+                <Select
+                  id="edit-happy-out"
+                  label="Happy Score Out"
+                  value={editForm.happy_score_out}
+                  onChange={(event) =>
+                    updateEditField("happy_score_out", event.target.value)
+                  }
+                >
+                  <option value="">None</option>
+                  {Array.from({ length: 10 }, (_, index) => (
+                    <option key={index + 1} value={index + 1}>
+                      {index + 1}
+                    </option>
+                  ))}
+                </Select>
+
+                <Select
+                  id="edit-status"
+                  label="Status"
+                  value={editForm.status}
+                  onChange={(event) =>
+                    updateEditField("status", event.target.value)
+                  }
+                >
+                  {statusOptions.map((status) => (
+                    <option key={status} value={status}>
+                      {formatStatusLabel(status)}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+
+              <label className="field field--full">
+                <span className="field__label">Correction Reason</span>
+                <textarea
+                  className="input textarea"
+                  value={editForm.adjustment_reason}
+                  onChange={(event) =>
+                    updateEditField("adjustment_reason", event.target.value)
+                  }
+                  placeholder="Example: Staff corrected the clock out time after confirming with the participant."
+                  required
+                />
+              </label>
+
+              <div className="form-actions">
+                <Button type="submit" disabled={saving}>
+                  {saving ? "Saving..." : "Save Correction"}
+                </Button>
+
+                <Button type="button" variant="secondary" onClick={closeEditForm}>
+                  Cancel
+                </Button>
+              </div>
+            </form>
+          </Card>
+        </div>
       )}
 
       <Card>
@@ -643,7 +577,7 @@ function AttendancePage() {
             <p className="muted">
               {loading
                 ? "Loading attendance..."
-                : `${filteredRecords.length} attendance record(s) found.`}
+                : `${filteredRecords.length} record(s) found.`}
             </p>
           </div>
         </div>
@@ -659,9 +593,9 @@ function AttendancePage() {
                 <th>Schedule</th>
                 <th>Clock In</th>
                 <th>Clock Out</th>
+                <th>Status</th>
                 <th>Happy Scores</th>
                 <th>Service Hours</th>
-                <th>Status</th>
                 <th>Manual</th>
                 <th>Actions</th>
               </tr>
@@ -681,7 +615,7 @@ function AttendancePage() {
                   <td>{formatDate(record.attendance_date)}</td>
 
                   <td>
-                    <strong>{record.participants?.participant_code}</strong>
+                    <strong>{record.participants?.participant_code || "-"}</strong>
                   </td>
 
                   <td>
@@ -701,15 +635,20 @@ function AttendancePage() {
                   <td>{formatTime(record.clock_out_at)}</td>
 
                   <td>
+                    <Badge variant={getStatusVariant(record.status)}>
+                      {formatStatusLabel(record.status)}
+                    </Badge>
+                  </td>
+
+                  <td>
                     In: {record.happy_score_in ?? "-"} / Out:{" "}
                     {record.happy_score_out ?? "-"}
                   </td>
 
                   <td>
-                    {record.attendance_service_hours?.length > 0 ? (
+                    {formatServiceHoursTotal(record)}
+                    {record.attendance_service_hours?.length > 0 && (
                       <div className="service-hours-cell">
-                        <strong>{formatServiceHoursTotal(record)}</strong>
-
                         {record.attendance_service_hours.map((row) => (
                           <span key={row.id}>
                             {formatServiceHourLabel(row)}:{" "}
@@ -717,15 +656,7 @@ function AttendancePage() {
                           </span>
                         ))}
                       </div>
-                    ) : (
-                      <span className="muted">-</span>
                     )}
-                  </td>
-
-                  <td>
-                    <Badge variant={getStatusVariant(record.status)}>
-                      {formatStatusLabel(record.status)}
-                    </Badge>
                   </td>
 
                   <td>
@@ -737,10 +668,7 @@ function AttendancePage() {
                   </td>
 
                   <td>
-                    <Button
-                      variant="secondary"
-                      onClick={() => openEditForm(record)}
-                    >
+                    <Button variant="secondary" onClick={() => openEditForm(record)}>
                       <Edit size={16} />
                       Edit
                     </Button>
@@ -765,7 +693,7 @@ function AttendancePage() {
                   <div className="attendance-mobile-card__name">
                     <span>{formatDate(record.attendance_date)}</span>
                     <strong>
-                      {record.participants?.participant_code} ·{" "}
+                      {record.participants?.participant_code || "-"} ·{" "}
                       {record.participants?.first_name}{" "}
                       {record.participants?.last_name}
                     </strong>
@@ -778,33 +706,18 @@ function AttendancePage() {
 
                 <div className="attendance-mobile-card__meta">
                   <span>{record.participants?.programs?.name || "-"}</span>
-
                   <span>
-                    {record.scheduled_shifts?.title
-                      ? `Schedule: ${record.scheduled_shifts.title}`
-                      : "Unscheduled / Make-Up Shift"}
+                    {record.scheduled_shifts?.title ||
+                      "Unscheduled / Make-Up Shift"}
                   </span>
-
                   <span>
                     {formatTime(record.clock_in_at)} -{" "}
                     {formatTime(record.clock_out_at)}
                   </span>
-
-                  <span>Tap to view details</span>
                 </div>
               </summary>
 
               <div className="attendance-mobile-card__body">
-                <div className="attendance-mobile-detail">
-                  <span>Clock In</span>
-                  <strong>{formatTime(record.clock_in_at)}</strong>
-                </div>
-
-                <div className="attendance-mobile-detail">
-                  <span>Clock Out</span>
-                  <strong>{formatTime(record.clock_out_at)}</strong>
-                </div>
-
                 <div className="attendance-mobile-detail">
                   <span>Happy Scores</span>
                   <strong>
@@ -815,10 +728,13 @@ function AttendancePage() {
 
                 <div className="attendance-mobile-detail">
                   <span>Service Hours</span>
-                  {record.attendance_service_hours?.length > 0 ? (
-                    <div className="service-hours-cell">
-                      <strong>{formatServiceHoursTotal(record)}</strong>
+                  <strong>{formatServiceHoursTotal(record)}</strong>
+                </div>
 
+                {record.attendance_service_hours?.length > 0 && (
+                  <div className="attendance-mobile-detail attendance-mobile-detail--full">
+                    <span>Service Breakdown</span>
+                    <div className="service-hours-cell">
                       {record.attendance_service_hours.map((row) => (
                         <span key={row.id}>
                           {formatServiceHourLabel(row)}:{" "}
@@ -826,25 +742,23 @@ function AttendancePage() {
                         </span>
                       ))}
                     </div>
-                  ) : (
-                    <strong>-</strong>
-                  )}
-                </div>
+                  </div>
+                )}
 
-                <div className="attendance-mobile-detail">
-                  <span>Manual Adjustment</span>
-                  <strong>
-                    {record.manually_adjusted ? "Adjusted" : "No"}
-                  </strong>
-                </div>
+                {record.manually_adjusted && (
+                  <div className="attendance-mobile-detail attendance-mobile-detail--full">
+                    <span>Manual Correction</span>
+                    <strong>{record.adjustment_reason || "Corrected"}</strong>
+                  </div>
+                )}
 
-                <div className="attendance-mobile-actions">
+                <div className="participant-mobile-actions">
                   <Button
                     variant="secondary"
                     onClick={() => openEditForm(record)}
                   >
                     <Edit size={16} />
-                    Edit Attendance
+                    Edit
                   </Button>
                 </div>
               </div>

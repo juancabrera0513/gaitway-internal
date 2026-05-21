@@ -10,30 +10,58 @@ import Select from "../../components/ui/Select";
 import Badge from "../../components/ui/Badge";
 
 const reportTabs = [
+  { id: "monthly", label: "Monthly" },
   { id: "daily", label: "Daily" },
   { id: "weekly", label: "Weekly" },
-  { id: "monthly", label: "Monthly" },
+  { id: "participant", label: "Participant" },
   { id: "grant", label: "Grant Export" },
   { id: "happy", label: "Happy Scores" },
 ];
 
+const GRANT_EXPORT_COLUMNS = [
+  "Client ID",
+  "Age",
+  "Zip Code",
+  "Date of Lesson",
+  "Lesson Name or Topic",
+  "Details of Lesson",
+  "Gaitway Mentor/Coach",
+  "Lesson Hours (Units)",
+];
+
+const GRANT_COLUMN_WIDTHS = [
+  { wch: 14 },
+  { wch: 8 },
+  { wch: 12 },
+  { wch: 16 },
+  { wch: 24 },
+  { wch: 34 },
+  { wch: 24 },
+  { wch: 20 },
+];
+
 function ReportsPage() {
-  const [activeTab, setActiveTab] = useState("daily");
+  const [activeTab, setActiveTab] = useState("monthly");
   const [attendanceRows, setAttendanceRows] = useState([]);
   const [serviceRows, setServiceRows] = useState([]);
   const [programs, setPrograms] = useState([]);
+  const [participants, setParticipants] = useState([]);
   const [serviceCategories, setServiceCategories] = useState([]);
 
   const [selectedDate, setSelectedDate] = useState(todayDateString());
   const [weekStart, setWeekStart] = useState(getStartOfWeek(todayDateString()));
   const [monthValue, setMonthValue] = useState(todayDateString().slice(0, 7));
 
+  const [participantReportId, setParticipantReportId] = useState("");
+  const [participantStartDate, setParticipantStartDate] = useState("");
+  const [participantEndDate, setParticipantEndDate] = useState("");
+
   const [grantStartDate, setGrantStartDate] = useState("");
   const [grantEndDate, setGrantEndDate] = useState("");
   const [programFilter, setProgramFilter] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("");
 
-  const [happyRange, setHappyRange] = useState("weekly");
+  const [happyRange, setHappyRange] = useState("monthly");
   const [happyDate, setHappyDate] = useState(todayDateString());
   const [happyWeekStart, setHappyWeekStart] = useState(
     getStartOfWeek(todayDateString())
@@ -42,6 +70,7 @@ function ReportsPage() {
     todayDateString().slice(0, 7)
   );
   const [happyProgramFilter, setHappyProgramFilter] = useState("");
+  const [happyParticipantFilter, setHappyParticipantFilter] = useState("");
 
   const [loading, setLoading] = useState(true);
 
@@ -63,6 +92,7 @@ function ReportsPage() {
       serviceHoursResult,
       programsResult,
       categoriesResult,
+      participantsResult,
     ] = await Promise.all([
       supabase
         .from("attendance_records")
@@ -71,6 +101,7 @@ function ReportsPage() {
           id,
           participant_id,
           scheduled_shift_id,
+          clock_session_id,
           attendance_date,
           clock_in_at,
           clock_out_at,
@@ -83,6 +114,7 @@ function ReportsPage() {
             first_name,
             last_name,
             age,
+            date_of_birth,
             zip_code,
             programs (
               id,
@@ -104,6 +136,8 @@ function ReportsPage() {
             start_at,
             end_at,
             hours,
+            approval_status,
+            approval_source,
             service_categories (
               id,
               name
@@ -128,11 +162,15 @@ function ReportsPage() {
           id,
           attendance_record_id,
           scheduled_service_block_id,
+          unassigned_service_hour_id,
+          clock_session_id,
           service_date,
           start_at,
           end_at,
           hours,
           notes,
+          approval_status,
+          approval_source,
           service_categories (
             id,
             name
@@ -149,6 +187,7 @@ function ReportsPage() {
             id,
             participant_id,
             scheduled_shift_id,
+            clock_session_id,
             attendance_date,
             clock_in_at,
             clock_out_at,
@@ -161,6 +200,7 @@ function ReportsPage() {
               first_name,
               last_name,
               age,
+              date_of_birth,
               zip_code,
               programs (
                 id,
@@ -176,6 +216,7 @@ function ReportsPage() {
           )
         `
         )
+        .eq("approval_status", "approved")
         .order("service_date", { ascending: false })
         .order("start_at", { ascending: false }),
 
@@ -190,6 +231,11 @@ function ReportsPage() {
         .select("id, name")
         .eq("is_active", true)
         .order("name", { ascending: true }),
+
+      supabase
+        .from("participants")
+        .select("id, participant_code, first_name, last_name")
+        .order("participant_code", { ascending: true }),
     ]);
 
     if (attendanceResult.error) {
@@ -216,6 +262,12 @@ function ReportsPage() {
       console.error("Error loading service categories:", categoriesResult.error);
     } else {
       setServiceCategories(categoriesResult.data || []);
+    }
+
+    if (participantsResult.error) {
+      console.error("Error loading participants:", participantsResult.error);
+    } else {
+      setParticipants(participantsResult.data || []);
     }
   }
 
@@ -268,6 +320,111 @@ function ReportsPage() {
     );
   }, [attendanceRows, monthlyRange]);
 
+  const participantRows = useMemo(() => {
+    return attendanceRows.filter((row) => {
+      const matchesParticipant =
+        !participantReportId || row.participant_id === participantReportId;
+
+      const matchesStart =
+        !participantStartDate || row.attendance_date >= participantStartDate;
+
+      const matchesEnd =
+        !participantEndDate || row.attendance_date <= participantEndDate;
+
+      return matchesParticipant && matchesStart && matchesEnd;
+    });
+  }, [
+    attendanceRows,
+    participantReportId,
+    participantStartDate,
+    participantEndDate,
+  ]);
+
+  const normalizedGrantRows = useMemo(() => {
+    return serviceRows.map((row) => {
+      const attendance = row.attendance_records;
+      const participant = attendance?.participants;
+      const program = participant?.programs;
+      const category = row.service_categories;
+      const topic = row.lesson_topics;
+      const staff = row.staff_members;
+
+      return {
+        id: row.id,
+        attendance_record_id: row.attendance_record_id,
+        clock_session_id: row.clock_session_id || attendance?.clock_session_id || "",
+        client_id: participant?.participant_code || "",
+        participant_name: `${participant?.first_name || ""} ${
+          participant?.last_name || ""
+        }`.trim(),
+        age: participant?.age ?? calculateAge(participant?.date_of_birth) ?? "",
+        zip_code: participant?.zip_code || "",
+        program_id: program?.id || "",
+        program: program?.name || "No Program",
+        schedule_title: attendance?.scheduled_shifts?.title || "",
+        date_of_lesson: row.service_date,
+        start_at: row.start_at,
+        end_at: row.end_at,
+        service_category_id: category?.id || "",
+        service_category: category?.name || "Uncategorized",
+        lesson_topic_id: topic?.id || "",
+        lesson_topic: topic?.name || "",
+        gaitway_mentor_coach: staff?.full_name || "",
+        lesson_hours_units: Number(row.hours || 0),
+        attendance_status: attendance?.status || "",
+        happy_score_in: attendance?.happy_score_in,
+        happy_score_out: attendance?.happy_score_out,
+        approval_status: row.approval_status || "",
+        approval_source: row.approval_source || "",
+        notes: row.notes || "",
+      };
+    });
+  }, [serviceRows]);
+
+  const filteredGrantRows = useMemo(() => {
+    return normalizedGrantRows.filter((row) => {
+      const matchesStart =
+        !grantStartDate || row.date_of_lesson >= grantStartDate;
+
+      const matchesEnd = !grantEndDate || row.date_of_lesson <= grantEndDate;
+
+      const matchesProgram = !programFilter || row.program_id === programFilter;
+
+      const matchesCategory =
+        !categoryFilter || row.service_category_id === categoryFilter;
+
+      return matchesStart && matchesEnd && matchesProgram && matchesCategory;
+    });
+  }, [
+    normalizedGrantRows,
+    grantStartDate,
+    grantEndDate,
+    programFilter,
+    categoryFilter,
+  ]);
+
+  const grantExportRows = useMemo(() => {
+    return normalizedGrantRows.filter((row) => {
+      const matchesStart =
+        !grantStartDate || row.date_of_lesson >= grantStartDate;
+
+      const matchesEnd = !grantEndDate || row.date_of_lesson <= grantEndDate;
+
+      const matchesCategory =
+        !categoryFilter || row.service_category_id === categoryFilter;
+
+      return matchesStart && matchesEnd && matchesCategory;
+    });
+  }, [normalizedGrantRows, grantStartDate, grantEndDate, categoryFilter]);
+
+  const grantRowsByProgram = useMemo(() => {
+    return groupRowsByProgram(filteredGrantRows);
+  }, [filteredGrantRows]);
+
+  const grantExportRowsByProgram = useMemo(() => {
+    return groupRowsByProgram(grantExportRows);
+  }, [grantExportRows]);
+
   const happyDateRange = useMemo(() => {
     if (happyRange === "daily") {
       return {
@@ -305,7 +462,7 @@ function ReportsPage() {
   }, [happyRange, happyDate, happyWeekStart, happyMonthValue]);
 
   const happyRows = useMemo(() => {
-    return attendanceRows.filter((row) => {
+    const rowsInRange = attendanceRows.filter((row) => {
       const matchesDate =
         row.attendance_date >= happyDateRange.start &&
         row.attendance_date <= happyDateRange.end;
@@ -314,85 +471,36 @@ function ReportsPage() {
         !happyProgramFilter ||
         row.participants?.programs?.id === happyProgramFilter;
 
+      const matchesParticipant =
+        !happyParticipantFilter || row.participant_id === happyParticipantFilter;
+
       const hasHappyScore =
         typeof row.happy_score_in === "number" ||
         typeof row.happy_score_out === "number";
 
-      return matchesDate && matchesProgram && hasHappyScore;
+      return (
+        matchesDate &&
+        matchesProgram &&
+        matchesParticipant &&
+        hasHappyScore
+      );
     });
-  }, [attendanceRows, happyDateRange, happyProgramFilter]);
 
-  const happySummary = useMemo(() => {
-    return buildHappyScoreSummary(happyRows);
-  }, [happyRows]);
-
-  const happyParticipantComparison = useMemo(() => {
-    return buildHappyParticipantComparison(happyRows);
-  }, [happyRows]);
-
-  const normalizedGrantRows = useMemo(() => {
-    return serviceRows.map((row) => {
-      const attendance = row.attendance_records;
-      const participant = attendance?.participants;
-      const program = participant?.programs;
-      const category = row.service_categories;
-      const topic = row.lesson_topics;
-      const staff = row.staff_members;
-
-      return {
-        id: row.id,
-        attendance_record_id: row.attendance_record_id,
-        client_id: participant?.participant_code || "",
-        participant_name: `${participant?.first_name || ""} ${
-          participant?.last_name || ""
-        }`.trim(),
-        age: participant?.age || "",
-        zip_code: participant?.zip_code || "",
-        program_id: program?.id || "",
-        program: program?.name || "",
-        schedule_title: attendance?.scheduled_shifts?.title || "",
-        date_of_lesson: row.service_date,
-        start_at: row.start_at,
-        end_at: row.end_at,
-        service_category_id: category?.id || "",
-        service_category: category?.name || "Uncategorized",
-        lesson_topic_id: topic?.id || "",
-        lesson_topic: topic?.name || "",
-        gaitway_mentor_coach: staff?.full_name || "",
-        lesson_hours_units: Number(row.hours || 0),
-        attendance_status: attendance?.status || "",
-        happy_score_in: attendance?.happy_score_in,
-        happy_score_out: attendance?.happy_score_out,
-        notes: row.notes || "",
-      };
-    });
-  }, [serviceRows]);
-
-  const filteredGrantRows = useMemo(() => {
-    return normalizedGrantRows.filter((row) => {
-      const matchesStart =
-        !grantStartDate || row.date_of_lesson >= grantStartDate;
-
-      const matchesEnd = !grantEndDate || row.date_of_lesson <= grantEndDate;
-
-      const matchesProgram = !programFilter || row.program_id === programFilter;
-
-      const matchesCategory =
-        !categoryFilter || row.service_category_id === categoryFilter;
-
-      return matchesStart && matchesEnd && matchesProgram && matchesCategory;
-    });
+    return dedupeHappyRowsBySession(rowsInRange);
   }, [
-    normalizedGrantRows,
-    grantStartDate,
-    grantEndDate,
-    programFilter,
-    categoryFilter,
+    attendanceRows,
+    happyDateRange,
+    happyProgramFilter,
+    happyParticipantFilter,
   ]);
 
   const dailySummary = useMemo(() => buildSummary(dailyRows), [dailyRows]);
   const weeklySummary = useMemo(() => buildSummary(weeklyRows), [weeklyRows]);
   const monthlySummary = useMemo(() => buildSummary(monthlyRows), [monthlyRows]);
+  const participantSummary = useMemo(
+    () => buildSummary(participantRows),
+    [participantRows]
+  );
 
   const dailyServiceSummary = useMemo(
     () => buildServiceCategorySummary(dailyRows),
@@ -409,41 +517,114 @@ function ReportsPage() {
     [monthlyRows]
   );
 
+  const participantServiceSummary = useMemo(
+    () => buildServiceCategorySummary(participantRows),
+    [participantRows]
+  );
+
   const grantSummary = useMemo(() => {
     const totalHours = filteredGrantRows.reduce(
       (sum, row) => sum + Number(row.lesson_hours_units || 0),
       0
     );
 
-    const categoryMap = new Map();
-
-    filteredGrantRows.forEach((row) => {
-      const categoryKey = row.service_category_id || "uncategorized";
-
-      if (!categoryMap.has(categoryKey)) {
-        categoryMap.set(categoryKey, {
-          id: categoryKey,
-          name: row.service_category || "Uncategorized",
-          hours: 0,
-        });
-      }
-
-      categoryMap.get(categoryKey).hours += Number(row.lesson_hours_units || 0);
-    });
-
     return {
       totalRows: filteredGrantRows.length,
       totalHours: roundHours(totalHours),
-      categories: Array.from(categoryMap.values()).sort(
-        (a, b) => b.hours - a.hours
-      ),
+      programs: grantRowsByProgram.map((group) => ({
+        program: group.program,
+        rows: group.rows.length,
+        hours: roundHours(
+          group.rows.reduce(
+            (sum, row) => sum + Number(row.lesson_hours_units || 0),
+            0
+          )
+        ),
+      })),
     };
-  }, [filteredGrantRows]);
+  }, [filteredGrantRows, grantRowsByProgram]);
+
+  const happySummary = useMemo(() => buildHappyScoreSummary(happyRows), [
+    happyRows,
+  ]);
+
+  const happyParticipantComparison = useMemo(() => {
+    return buildHappyParticipantComparison(happyRows);
+  }, [happyRows]);
+
+  function dedupeHappyRowsBySession(rows) {
+    const map = new Map();
+
+    rows.forEach((row) => {
+      const key = row.clock_session_id || row.id;
+
+      if (!map.has(key)) {
+        map.set(key, row);
+      }
+    });
+
+    return Array.from(map.values());
+  }
+
+  function groupRowsByProgram(rows) {
+    const map = new Map();
+
+    rows.forEach((row) => {
+      const key = row.program_id || "no-program";
+
+      if (!map.has(key)) {
+        map.set(key, {
+          program_id: key,
+          program: row.program || "No Program",
+          rows: [],
+        });
+      }
+
+      map.get(key).rows.push(row);
+    });
+
+    return Array.from(map.values()).sort((a, b) =>
+      a.program.localeCompare(b.program)
+    );
+  }
+
+  function getGrantProgramGroupsForExport() {
+    const exportGroupMap = new Map();
+
+    programs.forEach((program) => {
+      exportGroupMap.set(program.id, {
+        program_id: program.id,
+        program: program.name,
+        rows: [],
+      });
+    });
+
+    grantExportRowsByProgram.forEach((group) => {
+      const key = group.program_id;
+
+      if (exportGroupMap.has(key)) {
+        exportGroupMap.set(key, {
+          ...exportGroupMap.get(key),
+          rows: group.rows,
+        });
+      } else {
+        exportGroupMap.set(key, group);
+      }
+    });
+
+    return Array.from(exportGroupMap.values()).sort((a, b) =>
+      a.program.localeCompare(b.program)
+    );
+  }
 
   function getReportableServiceHours(row) {
     const serviceRowsForRecord = row.attendance_service_hours || [];
 
     return serviceRowsForRecord.reduce((total, serviceRow) => {
+      if (serviceRow.approval_status && serviceRow.approval_status !== "approved") {
+        return total;
+      }
+
       return total + Number(serviceRow.hours || 0);
     }, 0);
   }
@@ -454,7 +635,6 @@ function ReportsPage() {
     const late = rows.filter((row) => row.status === "late").length;
     const absent = rows.filter((row) => row.status === "absent").length;
     const makeUp = rows.filter((row) => row.status === "make_up").length;
-    const excused = rows.filter((row) => row.status === "excused").length;
 
     const completedRows = rows.filter(
       (row) => row.clock_in_at && row.clock_out_at
@@ -482,7 +662,6 @@ function ReportsPage() {
       late,
       absent,
       makeUp,
-      excused,
       totalAttendanceHours: roundHours(totalAttendanceHours),
       totalServiceHours: roundHours(totalServiceHours),
       avgHappyIn: average(happyScoresIn),
@@ -604,6 +783,10 @@ function ReportsPage() {
       const serviceRowsForRecord = row.attendance_service_hours || [];
 
       serviceRowsForRecord.forEach((serviceRow) => {
+        if (serviceRow.approval_status && serviceRow.approval_status !== "approved") {
+          return;
+        }
+
         const hours = Number(serviceRow.hours || 0);
 
         if (hours <= 0) return;
@@ -631,31 +814,62 @@ function ReportsPage() {
       .sort((a, b) => b.hours - a.hours);
   }
 
-  function exportGrantExcel() {
-    const exportRows = filteredGrantRows.map((row) => ({
+  function buildGrantExportRow(row) {
+    return {
       "Client ID": row.client_id,
       Age: row.age,
       "Zip Code": row.zip_code,
-      "Date of Lesson": row.date_of_lesson,
+      "Date of Lesson": formatDateForGrant(row.date_of_lesson),
       "Lesson Name or Topic": row.service_category,
-      "Details of Lesson": row.lesson_topic,
+      "Details of Lesson": row.lesson_topic || "",
       "Gaitway Mentor/Coach": row.gaitway_mentor_coach,
-      "Lesson Hours (Units)": row.lesson_hours_units,
-    }));
+      "Lesson Hours (Units)": roundHours(row.lesson_hours_units),
+    };
+  }
+
+  function createGrantWorksheet(rows) {
+    const exportRows = rows.map(buildGrantExportRow);
+
+    const worksheet = XLSX.utils.json_to_sheet(exportRows, {
+      header: GRANT_EXPORT_COLUMNS,
+    });
 
     if (exportRows.length === 0) {
-      alert("There is no grant data to export.");
+      XLSX.utils.sheet_add_aoa(worksheet, [GRANT_EXPORT_COLUMNS], {
+        origin: "A1",
+      });
+    }
+
+    worksheet["!cols"] = GRANT_COLUMN_WIDTHS;
+
+    return worksheet;
+  }
+
+  function exportGrantExcel() {
+    if (grantExportRows.length === 0) {
+      alert("There is no approved grant data to export.");
       return;
     }
 
-    const worksheet = XLSX.utils.json_to_sheet(exportRows);
     const workbook = XLSX.utils.book_new();
+    const exportGroups = getGrantProgramGroupsForExport();
 
-    XLSX.utils.book_append_sheet(workbook, worksheet, "Grant Report");
+    exportGroups.forEach((group) => {
+      const worksheet = createGrantWorksheet(group.rows);
+      const safeSheetName = sanitizeSheetName(group.program);
 
-    const fileName = `gaitway-grant-report-${grantStartDate || "all"}-to-${
-      grantEndDate || "all"
-    }.xlsx`;
+      XLSX.utils.book_append_sheet(workbook, worksheet, safeSheetName);
+    });
+
+    const exportedPrograms = exportGroups
+      .map((group) => group.program)
+      .join("-")
+      .replace(/\s+/g, "-")
+      .toLowerCase();
+
+    const fileName = `gaitway-grant-report-${exportedPrograms || "programs"}-${
+      grantStartDate || "all"
+    }-to-${grantEndDate || "all"}.xlsx`;
 
     XLSX.writeFile(workbook, fileName);
 
@@ -664,9 +878,13 @@ function ReportsPage() {
       start_date: grantStartDate || null,
       end_date: grantEndDate || null,
       filters: {
-        program_id: programFilter || null,
+        program_id: "all_programs",
         service_category_id: categoryFilter || null,
-        row_count: exportRows.length,
+        row_count: grantExportRows.length,
+        approved_only: true,
+        grouped_by_program: true,
+        exported_programs: exportGroups.map((group) => group.program),
+        grant_template_columns_only: true,
       },
     });
   }
@@ -706,6 +924,18 @@ function ReportsPage() {
     }
 
     const worksheet = XLSX.utils.json_to_sheet(exportRows);
+    worksheet["!cols"] = [
+      { wch: 14 },
+      { wch: 14 },
+      { wch: 24 },
+      { wch: 16 },
+      { wch: 28 },
+      { wch: 16 },
+      { wch: 16 },
+      { wch: 12 },
+      { wch: 14 },
+    ];
+
     const workbook = XLSX.utils.book_new();
 
     XLSX.utils.book_append_sheet(workbook, worksheet, "Happy Scores");
@@ -728,7 +958,7 @@ function ReportsPage() {
       "Clock In": row.clock_in_at ? formatTime(row.clock_in_at) : "",
       "Clock Out": row.clock_out_at ? formatTime(row.clock_out_at) : "",
       "Attendance Hours": calculateHours(row.clock_in_at, row.clock_out_at),
-      "Reportable Service Hours": getReportableServiceHours(row),
+      "Approved Service Hours": getReportableServiceHours(row),
       "Happy Score In": row.happy_score_in ?? "",
       "Happy Score Out": row.happy_score_out ?? "",
       Status: formatStatusLabel(row.status),
@@ -741,11 +971,33 @@ function ReportsPage() {
     }
 
     const worksheet = XLSX.utils.json_to_sheet(exportRows);
+    worksheet["!cols"] = [
+      { wch: 14 },
+      { wch: 14 },
+      { wch: 24 },
+      { wch: 16 },
+      { wch: 30 },
+      { wch: 14 },
+      { wch: 14 },
+      { wch: 18 },
+      { wch: 22 },
+      { wch: 16 },
+      { wch: 16 },
+      { wch: 14 },
+      { wch: 18 },
+    ];
+
     const workbook = XLSX.utils.book_new();
 
     XLSX.utils.book_append_sheet(workbook, worksheet, label);
 
     XLSX.writeFile(workbook, `gaitway-${label.toLowerCase()}-report.xlsx`);
+  }
+
+  function sanitizeSheetName(value) {
+    return String(value || "Program")
+      .replace(/[:\\/?*[\]]/g, "")
+      .slice(0, 31);
   }
 
   function calculateHours(clockInAt, clockOutAt) {
@@ -758,6 +1010,25 @@ function ReportsPage() {
     if (diffMs <= 0) return 0;
 
     return roundHours(diffMs / 1000 / 60 / 60);
+  }
+
+  function calculateAge(dateOfBirth) {
+    if (!dateOfBirth) return "";
+
+    const birthDate = new Date(`${dateOfBirth}T00:00:00`);
+    const today = new Date();
+
+    if (Number.isNaN(birthDate.getTime())) return "";
+
+    let age = today.getFullYear() - birthDate.getFullYear();
+    const monthDifference = today.getMonth() - birthDate.getMonth();
+    const dayDifference = today.getDate() - birthDate.getDate();
+
+    if (monthDifference < 0 || (monthDifference === 0 && dayDifference < 0)) {
+      age -= 1;
+    }
+
+    return age >= 0 ? age : "";
   }
 
   function roundHours(value) {
@@ -780,6 +1051,20 @@ function ReportsPage() {
       day: "numeric",
       year: "numeric",
     }).format(new Date(`${value}T00:00:00`));
+  }
+
+  function formatDateForGrant(value) {
+    if (!value) return "";
+
+    const date = new Date(`${value}T00:00:00`);
+
+    if (Number.isNaN(date.getTime())) return value;
+
+    const month = date.getMonth() + 1;
+    const day = date.getDate();
+    const year = date.getFullYear();
+
+    return `${month}/${day}/${year}`;
   }
 
   function formatTime(value) {
@@ -857,7 +1142,7 @@ function ReportsPage() {
 
   function renderSummaryCards(summary) {
     return (
-      <div className="stats-grid">
+      <div className="stats-grid reports-stats-grid">
         <Card>
           <p className="stat__label">Records</p>
           <h3 className="stat__value">{summary.totalRows}</h3>
@@ -871,7 +1156,7 @@ function ReportsPage() {
         </Card>
 
         <Card>
-          <p className="stat__label">Reportable Hours</p>
+          <p className="stat__label">Approved Service Hours</p>
           <h3 className="stat__value">
             {formatHours(summary.totalServiceHours)}
           </h3>
@@ -914,8 +1199,8 @@ function ReportsPage() {
     if (!rows.length) {
       return (
         <Card>
-          <h3>Service Category Summary</h3>
-          <p className="muted">No reportable service hours for this range.</p>
+          <h3>Service Summary</h3>
+          <p className="muted">No approved service hours for this range.</p>
         </Card>
       );
     }
@@ -924,10 +1209,8 @@ function ReportsPage() {
       <Card>
         <div className="card-header">
           <div>
-            <h3>Service Category Summary</h3>
-            <p className="muted">
-              Reportable service hours grouped by category.
-            </p>
+            <h3>Service Summary</h3>
+            <p className="muted">Approved service hours by category.</p>
           </div>
         </div>
 
@@ -965,7 +1248,7 @@ function ReportsPage() {
                 <th>Clock In</th>
                 <th>Clock Out</th>
                 <th>Attendance Hours</th>
-                <th>Reportable Hours</th>
+                <th>Approved Service Hours</th>
                 <th>Happy Scores</th>
                 <th>Status</th>
               </tr>
@@ -1059,7 +1342,8 @@ function ReportsPage() {
                       "Unscheduled / Make-Up Shift"}
                   </span>
                   <span>
-                    {formatTime(row.clock_in_at)} - {formatTime(row.clock_out_at)}
+                    {formatTime(row.clock_in_at)} -{" "}
+                    {formatTime(row.clock_out_at)}
                   </span>
                 </div>
               </summary>
@@ -1075,7 +1359,7 @@ function ReportsPage() {
                 </div>
 
                 <div className="report-mobile-detail">
-                  <span>Reportable Hours</span>
+                  <span>Approved Service Hours</span>
                   <strong>{formatHours(getReportableServiceHours(row))}</strong>
                 </div>
 
@@ -1096,111 +1380,113 @@ function ReportsPage() {
 
   function renderGrantPreview() {
     return (
-      <Card>
-        <div className="card-header">
-          <div>
-            <h3>Grant Export Preview</h3>
-            <p className="muted">
-              {filteredGrantRows.length} grant row(s) ready for export.
-            </p>
-          </div>
-        </div>
+      <>
+        {grantRowsByProgram.length === 0 && (
+          <Card>
+            <h3>Grant Preview</h3>
+            <p className="muted">No approved grant data found.</p>
+          </Card>
+        )}
 
-        <div className="table-wrap grant-desktop-table">
-          <table>
-            <thead>
-              <tr>
-                <th>Client ID</th>
-                <th>Age</th>
-                <th>Zip Code</th>
-                <th>Date of Lesson</th>
-                <th>Lesson Name or Topic</th>
-                <th>Details of Lesson</th>
-                <th>Gaitway Mentor/Coach</th>
-                <th>Lesson Hours (Units)</th>
-              </tr>
-            </thead>
+        {grantRowsByProgram.map((group) => {
+          const totalHours = group.rows.reduce(
+            (sum, row) => sum + Number(row.lesson_hours_units || 0),
+            0
+          );
 
-            <tbody>
-              {filteredGrantRows.length === 0 && (
-                <tr>
-                  <td colSpan="8" className="empty-cell">
-                    No grant data found.
-                  </td>
-                </tr>
-              )}
-
-              {filteredGrantRows.map((row) => (
-                <tr key={row.id}>
-                  <td>
-                    <strong>{row.client_id}</strong>
-                  </td>
-
-                  <td>{row.age || "-"}</td>
-                  <td>{row.zip_code || "-"}</td>
-                  <td>{formatDate(row.date_of_lesson)}</td>
-                  <td>{row.service_category}</td>
-                  <td>{row.lesson_topic || "-"}</td>
-                  <td>{row.gaitway_mentor_coach || "-"}</td>
-                  <td>{formatHours(row.lesson_hours_units)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-
-        <div className="grant-mobile-list">
-          {filteredGrantRows.length === 0 && (
-            <div className="empty-state">
-              <p>No grant data found.</p>
-            </div>
-          )}
-
-          {filteredGrantRows.map((row) => (
-            <details className="report-mobile-card" key={row.id}>
-              <summary>
-                <div className="report-mobile-card__top">
-                  <div className="report-mobile-card__name">
-                    <span>{formatDate(row.date_of_lesson)}</span>
-                    <strong>{row.client_id || "No Client ID"}</strong>
-                  </div>
-
-                  <Badge variant="default">
-                    {formatHours(row.lesson_hours_units)} hrs
-                  </Badge>
-                </div>
-
-                <div className="report-mobile-card__meta">
-                  <span>{row.service_category}</span>
-                  <span>{row.lesson_topic || "No lesson topic"}</span>
-                </div>
-              </summary>
-
-              <div className="report-mobile-card__body">
-                <div className="report-mobile-detail">
-                  <span>Age</span>
-                  <strong>{row.age || "-"}</strong>
-                </div>
-
-                <div className="report-mobile-detail">
-                  <span>Zip Code</span>
-                  <strong>{row.zip_code || "-"}</strong>
-                </div>
-
-                <div className="report-mobile-detail">
-                  <span>Gaitway Mentor/Coach</span>
-                  <strong>{row.gaitway_mentor_coach || "-"}</strong>
-                </div>
-
-                <div className="report-mobile-detail">
-                  <span>Lesson Hours</span>
-                  <strong>{formatHours(row.lesson_hours_units)}</strong>
+          return (
+            <Card key={group.program_id}>
+              <div className="card-header">
+                <div>
+                  <p className="eyebrow">Program Preview</p>
+                  <h3>{group.program}</h3>
+                  <p className="muted">
+                    {group.rows.length} row(s) · {formatHours(totalHours)} approved hours
+                  </p>
                 </div>
               </div>
-            </details>
-          ))}
-        </div>
-      </Card>
+
+              <div className="table-wrap grant-desktop-table">
+                <table>
+                  <thead>
+                    <tr>
+                      {GRANT_EXPORT_COLUMNS.map((column) => (
+                        <th key={column}>{column}</th>
+                      ))}
+                    </tr>
+                  </thead>
+
+                  <tbody>
+                    {group.rows.map((row) => (
+                      <tr key={row.id}>
+                        <td>
+                          <strong>{row.client_id}</strong>
+                        </td>
+                        <td>{row.age || "-"}</td>
+                        <td>{row.zip_code || "-"}</td>
+                        <td>{formatDateForGrant(row.date_of_lesson)}</td>
+                        <td>{row.service_category}</td>
+                        <td>{row.lesson_topic || "-"}</td>
+                        <td>{row.gaitway_mentor_coach || "-"}</td>
+                        <td>{formatHours(row.lesson_hours_units)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="grant-mobile-list">
+                {group.rows.map((row) => (
+                  <div key={row.id} className="grant-mobile-card">
+                    <div className="grant-mobile-card__header">
+                      <div>
+                        <span>Client ID</span>
+                        <strong>{row.client_id || "-"}</strong>
+                      </div>
+
+                      <Badge variant="success">
+                        {formatHours(row.lesson_hours_units)} hrs
+                      </Badge>
+                    </div>
+
+                    <div className="grant-mobile-card__grid">
+                      <div>
+                        <span>Age</span>
+                        <strong>{row.age || "-"}</strong>
+                      </div>
+
+                      <div>
+                        <span>Zip Code</span>
+                        <strong>{row.zip_code || "-"}</strong>
+                      </div>
+
+                      <div>
+                        <span>Date of Lesson</span>
+                        <strong>{formatDateForGrant(row.date_of_lesson)}</strong>
+                      </div>
+
+                      <div>
+                        <span>Lesson Name or Topic</span>
+                        <strong>{row.service_category || "-"}</strong>
+                      </div>
+
+                      <div>
+                        <span>Details of Lesson</span>
+                        <strong>{row.lesson_topic || "-"}</strong>
+                      </div>
+
+                      <div>
+                        <span>Gaitway Mentor/Coach</span>
+                        <strong>{row.gaitway_mentor_coach || "-"}</strong>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          );
+        })}
+      </>
     );
   }
 
@@ -1208,79 +1494,95 @@ function ReportsPage() {
     return (
       <>
         <Card>
-          <div className="page__header">
+          <div className="report-action-header">
             <div>
               <p className="eyebrow">Engagement Report</p>
               <h3>Happy Score Trends</h3>
+              <p className="muted">Score changes by participant and date range.</p>
             </div>
 
-            <div className="page-actions">
-              <Select
-                id="happy-range"
-                label="Report Type"
-                value={happyRange}
-                onChange={(event) => setHappyRange(event.target.value)}
-              >
-                <option value="daily">Daily</option>
-                <option value="weekly">Weekly</option>
-                <option value="monthly">Monthly</option>
-              </Select>
+            <Button onClick={exportHappyScoreExcel}>
+              <Download size={17} />
+              Export Happy Scores
+            </Button>
+          </div>
 
-              {happyRange === "daily" && (
-                <Input
-                  id="happy-date"
-                  label="Date"
-                  type="date"
-                  value={happyDate}
-                  onChange={(event) => setHappyDate(event.target.value)}
-                />
-              )}
+          <div className="toolbar toolbar--wrap report-filter-toolbar">
+            <Select
+              id="happy-range"
+              label="Report Type"
+              value={happyRange}
+              onChange={(event) => setHappyRange(event.target.value)}
+            >
+              <option value="daily">Daily</option>
+              <option value="weekly">Weekly</option>
+              <option value="monthly">Monthly</option>
+            </Select>
 
-              {happyRange === "weekly" && (
-                <Input
-                  id="happy-week"
-                  label="Week Start"
-                  type="date"
-                  value={happyWeekStart}
-                  onChange={(event) =>
-                    setHappyWeekStart(getStartOfWeek(event.target.value))
-                  }
-                />
-              )}
+            {happyRange === "daily" && (
+              <Input
+                id="happy-date"
+                label="Date"
+                type="date"
+                value={happyDate}
+                onChange={(event) => setHappyDate(event.target.value)}
+              />
+            )}
 
-              {happyRange === "monthly" && (
-                <Input
-                  id="happy-month"
-                  label="Month"
-                  type="month"
-                  value={happyMonthValue}
-                  onChange={(event) => setHappyMonthValue(event.target.value)}
-                />
-              )}
+            {happyRange === "weekly" && (
+              <Input
+                id="happy-week"
+                label="Week Start"
+                type="date"
+                value={happyWeekStart}
+                onChange={(event) =>
+                  setHappyWeekStart(getStartOfWeek(event.target.value))
+                }
+              />
+            )}
 
-              <Select
-                id="happy-program"
-                label="Program"
-                value={happyProgramFilter}
-                onChange={(event) => setHappyProgramFilter(event.target.value)}
-              >
-                <option value="">All programs</option>
-                {programs.map((program) => (
-                  <option key={program.id} value={program.id}>
-                    {program.name}
-                  </option>
-                ))}
-              </Select>
+            {happyRange === "monthly" && (
+              <Input
+                id="happy-month"
+                label="Month"
+                type="month"
+                value={happyMonthValue}
+                onChange={(event) => setHappyMonthValue(event.target.value)}
+              />
+            )}
 
-              <Button variant="secondary" onClick={exportHappyScoreExcel}>
-                <Download size={17} />
-                Export
-              </Button>
-            </div>
+            <Select
+              id="happy-program"
+              label="Program"
+              value={happyProgramFilter}
+              onChange={(event) => setHappyProgramFilter(event.target.value)}
+            >
+              <option value="">All programs</option>
+              {programs.map((program) => (
+                <option key={program.id} value={program.id}>
+                  {program.name}
+                </option>
+              ))}
+            </Select>
+
+            <Select
+              id="happy-participant"
+              label="Participant"
+              value={happyParticipantFilter}
+              onChange={(event) => setHappyParticipantFilter(event.target.value)}
+            >
+              <option value="">All participants</option>
+              {participants.map((participant) => (
+                <option key={participant.id} value={participant.id}>
+                  {participant.participant_code} - {participant.first_name}{" "}
+                  {participant.last_name}
+                </option>
+              ))}
+            </Select>
           </div>
         </Card>
 
-        <div className="stats-grid">
+        <div className="stats-grid reports-stats-grid">
           <Card>
             <p className="stat__label">Range</p>
             <h3 className="stat__value stat__value--small">
@@ -1289,7 +1591,7 @@ function ReportsPage() {
           </Card>
 
           <Card>
-            <p className="stat__label">Score Records</p>
+            <p className="stat__label">Score Sessions</p>
             <h3 className="stat__value">{happySummary.scoreRecords}</h3>
           </Card>
 
@@ -1314,30 +1616,13 @@ function ReportsPage() {
             <p className="stat__label">Avg Change</p>
             <h3 className="stat__value">{happySummary.avgChange}</h3>
           </Card>
-
-          <Card>
-            <p className="stat__label">Improved</p>
-            <h3 className="stat__value">{happySummary.improved}</h3>
-          </Card>
-
-          <Card>
-            <p className="stat__label">Declined</p>
-            <h3 className="stat__value">{happySummary.declined}</h3>
-          </Card>
-
-          <Card>
-            <p className="stat__label">Unchanged</p>
-            <h3 className="stat__value">{happySummary.unchanged}</h3>
-          </Card>
         </div>
 
         <Card>
           <div className="card-header">
             <div>
               <h3>Participant Comparison</h3>
-              <p className="muted">
-                Average score changes grouped by participant.
-              </p>
+              <p className="muted">Average score changes by participant.</p>
             </div>
           </div>
 
@@ -1348,7 +1633,7 @@ function ReportsPage() {
                   <th>Client ID</th>
                   <th>Participant</th>
                   <th>Program</th>
-                  <th>Score Records</th>
+                  <th>Score Sessions</th>
                   <th>Avg In</th>
                   <th>Avg Out</th>
                   <th>Avg Change</th>
@@ -1388,7 +1673,7 @@ function ReportsPage() {
             </table>
           </div>
 
-          <div className="happy-mobile-list">
+          <div className="reports-mobile-list">
             {happyParticipantComparison.length === 0 && (
               <div className="empty-state">
                 <p>No happy score data found.</p>
@@ -1396,26 +1681,29 @@ function ReportsPage() {
             )}
 
             {happyParticipantComparison.map((row) => (
-              <details className="report-mobile-card" key={row.id}>
-                <summary>
-                  <div className="report-mobile-card__top">
-                    <div className="report-mobile-card__name">
-                      <span>{row.clientId || "No Client ID"}</span>
-                      <strong>{row.participantName || "-"}</strong>
-                    </div>
-
-                    <Badge variant={getTrendVariant(row.trend)}>
-                      {row.trend}
-                    </Badge>
+              <div key={row.id} className="report-mobile-card report-mobile-card--static">
+                <div className="report-mobile-card__top">
+                  <div className="report-mobile-card__name">
+                    <span>{row.clientId || "-"}</span>
+                    <strong>{row.participantName || "-"}</strong>
                   </div>
 
-                  <div className="report-mobile-card__meta">
-                    <span>{row.program || "-"}</span>
-                    <span>{row.records} score record(s)</span>
-                  </div>
-                </summary>
+                  <Badge variant={getTrendVariant(row.trend)}>
+                    {row.trend}
+                  </Badge>
+                </div>
 
                 <div className="report-mobile-card__body">
+                  <div className="report-mobile-detail">
+                    <span>Program</span>
+                    <strong>{row.program || "-"}</strong>
+                  </div>
+
+                  <div className="report-mobile-detail">
+                    <span>Sessions</span>
+                    <strong>{row.records}</strong>
+                  </div>
+
                   <div className="report-mobile-detail">
                     <span>Avg In</span>
                     <strong>{row.avgIn}</strong>
@@ -1431,169 +1719,68 @@ function ReportsPage() {
                     <strong>{formatChange(row.avgChange)}</strong>
                   </div>
                 </div>
-              </details>
+              </div>
             ))}
           </div>
         </Card>
+      </>
+    );
+  }
 
+  function renderParticipantTab() {
+    return (
+      <>
         <Card>
-          <div className="card-header">
+          <div className="report-action-header">
             <div>
-              <h3>Happy Score Details</h3>
-              <p className="muted">
-                {happyRows.length} score record(s) for the selected range.
-              </p>
+              <p className="eyebrow">Participant Report</p>
+              <h3>Participant Attendance</h3>
+              <p className="muted">Review attendance for one participant or all participants.</p>
             </div>
+
+            <Button onClick={() => exportOperationalExcel(participantRows, "Participant")}>
+              <Download size={17} />
+              Export Participant Report
+            </Button>
           </div>
 
-          <div className="table-wrap happy-desktop-table">
-            <table>
-              <thead>
-                <tr>
-                  <th>Date</th>
-                  <th>Client ID</th>
-                  <th>Participant</th>
-                  <th>Program</th>
-                  <th>Schedule</th>
-                  <th>Happy In</th>
-                  <th>Happy Out</th>
-                  <th>Change</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
+          <div className="toolbar toolbar--wrap report-filter-toolbar">
+            <Select
+              id="participant-report"
+              label="Participant"
+              value={participantReportId}
+              onChange={(event) => setParticipantReportId(event.target.value)}
+            >
+              <option value="">All participants</option>
+              {participants.map((participant) => (
+                <option key={participant.id} value={participant.id}>
+                  {participant.participant_code} - {participant.first_name}{" "}
+                  {participant.last_name}
+                </option>
+              ))}
+            </Select>
 
-              <tbody>
-                {happyRows.length === 0 && (
-                  <tr>
-                    <td colSpan="9" className="empty-cell">
-                      No happy score data found.
-                    </td>
-                  </tr>
-                )}
+            <Input
+              id="participant-start"
+              label="Start Date"
+              type="date"
+              value={participantStartDate}
+              onChange={(event) => setParticipantStartDate(event.target.value)}
+            />
 
-                {happyRows.map((row) => {
-                  const happyIn =
-                    typeof row.happy_score_in === "number"
-                      ? row.happy_score_in
-                      : null;
-
-                  const happyOut =
-                    typeof row.happy_score_out === "number"
-                      ? row.happy_score_out
-                      : null;
-
-                  const change =
-                    typeof happyIn === "number" && typeof happyOut === "number"
-                      ? happyOut - happyIn
-                      : null;
-
-                  return (
-                    <tr key={`happy-${row.id}`}>
-                      <td>{formatDate(row.attendance_date)}</td>
-
-                      <td>
-                        <strong>{row.participants?.participant_code}</strong>
-                      </td>
-
-                      <td>
-                        {row.participants?.first_name}{" "}
-                        {row.participants?.last_name}
-                      </td>
-
-                      <td>{row.participants?.programs?.name || "-"}</td>
-
-                      <td>
-                        {row.scheduled_shifts?.title ||
-                          "Unscheduled / Make-Up Shift"}
-                      </td>
-
-                      <td>{happyIn ?? "-"}</td>
-                      <td>{happyOut ?? "-"}</td>
-                      <td>{formatChange(change)}</td>
-
-                      <td>
-                        <Badge variant={getStatusVariant(row.status)}>
-                          {formatStatusLabel(row.status)}
-                        </Badge>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-
-          <div className="happy-mobile-list">
-            {happyRows.length === 0 && (
-              <div className="empty-state">
-                <p>No happy score data found.</p>
-              </div>
-            )}
-
-            {happyRows.map((row) => {
-              const happyIn =
-                typeof row.happy_score_in === "number"
-                  ? row.happy_score_in
-                  : null;
-
-              const happyOut =
-                typeof row.happy_score_out === "number"
-                  ? row.happy_score_out
-                  : null;
-
-              const change =
-                typeof happyIn === "number" && typeof happyOut === "number"
-                  ? happyOut - happyIn
-                  : null;
-
-              return (
-                <details className="report-mobile-card" key={`happy-mobile-${row.id}`}>
-                  <summary>
-                    <div className="report-mobile-card__top">
-                      <div className="report-mobile-card__name">
-                        <span>{formatDate(row.attendance_date)}</span>
-                        <strong>
-                          {row.participants?.participant_code} ·{" "}
-                          {row.participants?.first_name}{" "}
-                          {row.participants?.last_name}
-                        </strong>
-                      </div>
-
-                      <Badge variant={getStatusVariant(row.status)}>
-                        {formatStatusLabel(row.status)}
-                      </Badge>
-                    </div>
-
-                    <div className="report-mobile-card__meta">
-                      <span>{row.participants?.programs?.name || "-"}</span>
-                      <span>
-                        {row.scheduled_shifts?.title ||
-                          "Unscheduled / Make-Up Shift"}
-                      </span>
-                    </div>
-                  </summary>
-
-                  <div className="report-mobile-card__body">
-                    <div className="report-mobile-detail">
-                      <span>Happy In</span>
-                      <strong>{happyIn ?? "-"}</strong>
-                    </div>
-
-                    <div className="report-mobile-detail">
-                      <span>Happy Out</span>
-                      <strong>{happyOut ?? "-"}</strong>
-                    </div>
-
-                    <div className="report-mobile-detail">
-                      <span>Change</span>
-                      <strong>{formatChange(change)}</strong>
-                    </div>
-                  </div>
-                </details>
-              );
-            })}
+            <Input
+              id="participant-end"
+              label="End Date"
+              type="date"
+              value={participantEndDate}
+              onChange={(event) => setParticipantEndDate(event.target.value)}
+            />
           </div>
         </Card>
+
+        {renderSummaryCards(participantSummary)}
+        {renderServiceSummary(participantServiceSummary)}
+        {renderAttendanceTable(participantRows)}
       </>
     );
   }
@@ -1634,29 +1821,26 @@ function ReportsPage() {
       {activeTab === "daily" && (
         <>
           <Card>
-            <div className="page__header">
+            <div className="report-action-header">
               <div>
                 <p className="eyebrow">Daily Operations</p>
                 <h3>Daily Report</h3>
               </div>
 
-              <div className="page-actions">
-                <Input
-                  id="daily-date"
-                  label="Date"
-                  type="date"
-                  value={selectedDate}
-                  onChange={(event) => setSelectedDate(event.target.value)}
-                />
+              <Button onClick={() => exportOperationalExcel(dailyRows, "Daily")}>
+                <Download size={17} />
+                Export Daily Report
+              </Button>
+            </div>
 
-                <Button
-                  variant="secondary"
-                  onClick={() => exportOperationalExcel(dailyRows, "Daily")}
-                >
-                  <Download size={17} />
-                  Export
-                </Button>
-              </div>
+            <div className="toolbar toolbar--wrap report-filter-toolbar">
+              <Input
+                id="daily-date"
+                label="Date"
+                type="date"
+                value={selectedDate}
+                onChange={(event) => setSelectedDate(event.target.value)}
+              />
             </div>
           </Card>
 
@@ -1669,7 +1853,7 @@ function ReportsPage() {
       {activeTab === "weekly" && (
         <>
           <Card>
-            <div className="page__header">
+            <div className="report-action-header">
               <div>
                 <p className="eyebrow">Weekly Review</p>
                 <h3>Weekly Report</h3>
@@ -1678,25 +1862,22 @@ function ReportsPage() {
                 </p>
               </div>
 
-              <div className="page-actions">
-                <Input
-                  id="week-start"
-                  label="Week Start"
-                  type="date"
-                  value={weekStart}
-                  onChange={(event) =>
-                    setWeekStart(getStartOfWeek(event.target.value))
-                  }
-                />
+              <Button onClick={() => exportOperationalExcel(weeklyRows, "Weekly")}>
+                <Download size={17} />
+                Export Weekly Report
+              </Button>
+            </div>
 
-                <Button
-                  variant="secondary"
-                  onClick={() => exportOperationalExcel(weeklyRows, "Weekly")}
-                >
-                  <Download size={17} />
-                  Export
-                </Button>
-              </div>
+            <div className="toolbar toolbar--wrap report-filter-toolbar">
+              <Input
+                id="week-start"
+                label="Week Start"
+                type="date"
+                value={weekStart}
+                onChange={(event) =>
+                  setWeekStart(getStartOfWeek(event.target.value))
+                }
+              />
             </div>
           </Card>
 
@@ -1709,7 +1890,7 @@ function ReportsPage() {
       {activeTab === "monthly" && (
         <>
           <Card>
-            <div className="page__header">
+            <div className="report-action-header">
               <div>
                 <p className="eyebrow">Monthly Summary</p>
                 <h3>Monthly Report</h3>
@@ -1719,23 +1900,20 @@ function ReportsPage() {
                 </p>
               </div>
 
-              <div className="page-actions">
-                <Input
-                  id="month"
-                  label="Month"
-                  type="month"
-                  value={monthValue}
-                  onChange={(event) => setMonthValue(event.target.value)}
-                />
+              <Button onClick={() => exportOperationalExcel(monthlyRows, "Monthly")}>
+                <Download size={17} />
+                Export Monthly Report
+              </Button>
+            </div>
 
-                <Button
-                  variant="secondary"
-                  onClick={() => exportOperationalExcel(monthlyRows, "Monthly")}
-                >
-                  <Download size={17} />
-                  Export
-                </Button>
-              </div>
+            <div className="toolbar toolbar--wrap report-filter-toolbar">
+              <Input
+                id="month"
+                label="Month"
+                type="month"
+                value={monthValue}
+                onChange={(event) => setMonthValue(event.target.value)}
+              />
             </div>
           </Card>
 
@@ -1745,31 +1923,48 @@ function ReportsPage() {
         </>
       )}
 
+      {activeTab === "participant" && renderParticipantTab()}
+
       {activeTab === "grant" && (
         <>
-          <div className="stats-grid">
+          <div className="stats-grid reports-stats-grid">
             <Card>
-              <p className="stat__label">Grant Rows</p>
+              <p className="stat__label">Approved Grant Rows</p>
               <h3 className="stat__value">{grantSummary.totalRows}</h3>
             </Card>
 
             <Card>
-              <p className="stat__label">Service Hours</p>
+              <p className="stat__label">Approved Service Hours</p>
               <h3 className="stat__value">
                 {formatHours(grantSummary.totalHours)}
               </h3>
             </Card>
 
-            {grantSummary.categories.slice(0, 4).map((category) => (
-              <Card key={category.id}>
-                <p className="stat__label">{category.name}</p>
-                <h3 className="stat__value">{formatHours(category.hours)}</h3>
+            {grantSummary.programs.slice(0, 4).map((program) => (
+              <Card key={program.program}>
+                <p className="stat__label">{program.program}</p>
+                <h3 className="stat__value">{formatHours(program.hours)}</h3>
               </Card>
             ))}
           </div>
 
           <Card>
-            <div className="toolbar toolbar--wrap">
+            <div className="report-action-header">
+              <div>
+                <p className="eyebrow">Grant Export</p>
+                <h3>Grant Template</h3>
+                <p className="muted">
+                  Downloads one Excel file with one sheet per program.
+                </p>
+              </div>
+
+              <Button onClick={exportGrantExcel}>
+                <Download size={17} />
+                Export Grant Template
+              </Button>
+            </div>
+
+            <div className="toolbar toolbar--wrap report-filter-toolbar">
               <Input
                 id="grant-start-date"
                 label="Start Date"
@@ -1788,7 +1983,7 @@ function ReportsPage() {
 
               <Select
                 id="grant-program"
-                label="Program"
+                label="Preview Program"
                 value={programFilter}
                 onChange={(event) => setProgramFilter(event.target.value)}
               >
@@ -1813,12 +2008,11 @@ function ReportsPage() {
                   </option>
                 ))}
               </Select>
-
-              <Button onClick={exportGrantExcel}>
-                <Download size={17} />
-                Export Grant Excel
-              </Button>
             </div>
+
+            <p className="muted">
+              Program only changes the preview. The download includes every program that matches the date and category filters.
+            </p>
           </Card>
 
           {renderGrantPreview()}

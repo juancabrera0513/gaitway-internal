@@ -1,384 +1,671 @@
-import { useEffect, useMemo, useState } from "react";
-import { Edit, Plus, RefreshCcw } from "lucide-react";
+import { useEffect, useState } from "react";
+import { RefreshCcw, Save } from "lucide-react";
 import { supabase } from "../../lib/supabaseClient";
 import Card from "../../components/ui/Card";
 import Button from "../../components/ui/Button";
 import Input from "../../components/ui/Input";
 import Badge from "../../components/ui/Badge";
 
-const tabs = [
+const settingTabs = [
   {
     id: "programs",
     label: "Programs",
-    table: "programs",
-    fields: ["name", "description"],
   },
   {
-    id: "service_categories",
+    id: "categories",
     label: "Service Categories",
-    table: "service_categories",
-    fields: ["name", "description"],
   },
   {
-    id: "lesson_topics",
+    id: "topics",
     label: "Lesson Topics",
-    table: "lesson_topics",
-    fields: ["name", "description"],
   },
-{
-  id: "staff_members",
-  label: "Staff / Leads",
-  table: "staff_members",
-  fields: ["full_name", "title", "email", "phone"],
-},
+  {
+    id: "staff",
+    label: "Staff",
+  },
 ];
 
-const emptyForms = {
-  programs: {
-    name: "",
-    description: "",
-    is_active: true,
-  },
-  service_categories: {
-    name: "",
-    description: "",
-    is_active: true,
-  },
-  lesson_topics: {
-    name: "",
-    description: "",
-    is_active: true,
-  },
-  staff_members: {
-    full_name: "",
-    title: "",
-    email: "",
-    phone: "",
-    is_active: true,
-  },
+const emptyProgramForm = {
+  name: "",
+  description: "",
+};
+
+const emptyCategoryForm = {
+  name: "",
+  description: "",
+};
+
+const emptyTopicForm = {
+  name: "",
+  description: "",
+};
+
+const emptyStaffForm = {
+  full_name: "",
+  title: "",
+  email: "",
+  phone: "",
 };
 
 function SettingsPage() {
   const [activeTab, setActiveTab] = useState("programs");
-  const [records, setRecords] = useState({
-    programs: [],
-    service_categories: [],
-    lesson_topics: [],
-    staff_members: [],
-  });
-  const [search, setSearch] = useState("");
-  const [showForm, setShowForm] = useState(false);
-  const [editingRecord, setEditingRecord] = useState(null);
-  const [form, setForm] = useState(emptyForms.programs);
+
+  const [programs, setPrograms] = useState([]);
+  const [serviceCategories, setServiceCategories] = useState([]);
+  const [lessonTopics, setLessonTopics] = useState([]);
+  const [staffMembers, setStaffMembers] = useState([]);
+
+  const [programForm, setProgramForm] = useState(emptyProgramForm);
+  const [categoryForm, setCategoryForm] = useState(emptyCategoryForm);
+  const [topicForm, setTopicForm] = useState(emptyTopicForm);
+  const [staffForm, setStaffForm] = useState(emptyStaffForm);
+
+  const [editingProgram, setEditingProgram] = useState(null);
+  const [editingCategory, setEditingCategory] = useState(null);
+  const [editingTopic, setEditingTopic] = useState(null);
+  const [editingStaff, setEditingStaff] = useState(null);
+
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
-  const activeConfig = useMemo(() => {
-    return tabs.find((tab) => tab.id === activeTab);
-  }, [activeTab]);
-
-  const activeRecords = records[activeTab] || [];
-
-  const filteredRecords = useMemo(() => {
-    const value = search.trim().toLowerCase();
-
-    if (!value) return activeRecords;
-
-    return activeRecords.filter((record) => {
-      const searchableText = Object.values(record)
-        .filter((item) => typeof item === "string")
-        .join(" ")
-        .toLowerCase();
-
-      return searchableText.includes(value);
-    });
-  }, [activeRecords, search]);
-
   useEffect(() => {
     document.title = "Settings | GaitWay Internal";
-    loadAllData();
+    loadSettings();
   }, []);
 
-  function handleTabChange(tabId) {
-    setActiveTab(tabId);
-    setSearch("");
-    setShowForm(false);
-    setEditingRecord(null);
-    setForm(emptyForms[tabId]);
-  }
-
-  async function loadAllData() {
+  async function loadSettings() {
     setLoading(true);
 
-    const [
-      programsResult,
-      categoriesResult,
-      topicsResult,
-      staffResult,
-    ] = await Promise.all([
-      supabase
-        .from("programs")
-        .select("*")
-        .order("name", { ascending: true }),
+    const [programsResult, categoriesResult, topicsResult, staffResult] =
+      await Promise.all([
+        supabase
+          .from("programs")
+          .select("id, name, description, is_active, created_at")
+          .order("name", { ascending: true }),
 
-      supabase
-        .from("service_categories")
-        .select("*")
-        .order("name", { ascending: true }),
+        supabase
+          .from("service_categories")
+          .select("id, name, description, is_active, created_at")
+          .order("name", { ascending: true }),
 
-      supabase
-        .from("lesson_topics")
-        .select("*")
-        .order("name", { ascending: true }),
+        supabase
+          .from("lesson_topics")
+          .select("id, name, description, is_active, created_at")
+          .order("name", { ascending: true }),
 
-      supabase
-        .from("staff_members")
-        .select("*")
-        .order("full_name", { ascending: true }),
-    ]);
+        supabase
+          .from("staff_members")
+          .select("id, full_name, title, email, phone, is_active, created_at")
+          .order("full_name", { ascending: true }),
+      ]);
 
     if (programsResult.error) {
       console.error("Error loading programs:", programsResult.error);
       alert(programsResult.error.message);
+    } else {
+      setPrograms(programsResult.data || []);
     }
 
     if (categoriesResult.error) {
       console.error("Error loading service categories:", categoriesResult.error);
       alert(categoriesResult.error.message);
+    } else {
+      setServiceCategories(categoriesResult.data || []);
     }
 
     if (topicsResult.error) {
       console.error("Error loading lesson topics:", topicsResult.error);
       alert(topicsResult.error.message);
+    } else {
+      setLessonTopics(topicsResult.data || []);
     }
 
     if (staffResult.error) {
-      console.error("Error loading staff members:", staffResult.error);
+      console.error("Error loading staff:", staffResult.error);
       alert(staffResult.error.message);
+    } else {
+      setStaffMembers(staffResult.data || []);
     }
-
-    setRecords({
-      programs: programsResult.data || [],
-      service_categories: categoriesResult.data || [],
-      lesson_topics: topicsResult.data || [],
-      staff_members: staffResult.data || [],
-    });
 
     setLoading(false);
   }
 
-  function openCreateForm() {
-    setEditingRecord(null);
-    setForm(emptyForms[activeTab]);
-    setShowForm(true);
+  function resetForms() {
+    setProgramForm(emptyProgramForm);
+    setCategoryForm(emptyCategoryForm);
+    setTopicForm(emptyTopicForm);
+    setStaffForm(emptyStaffForm);
+
+    setEditingProgram(null);
+    setEditingCategory(null);
+    setEditingTopic(null);
+    setEditingStaff(null);
   }
 
-  function openEditForm(record) {
-    setEditingRecord(record);
-
-    if (activeTab === "staff_members") {
-      setForm({
-        full_name: record.full_name || "",
-        title: record.title || "",
-        email: record.email || "",
-        phone: record.phone || "",
-        is_active: Boolean(record.is_active),
-      });
-    } else {
-      setForm({
-        name: record.name || "",
-        description: record.description || "",
-        is_active: Boolean(record.is_active),
-      });
-    }
-
-    setShowForm(true);
-  }
-
-  function closeForm() {
-    setShowForm(false);
-    setEditingRecord(null);
-    setForm(emptyForms[activeTab]);
-  }
-
-  function updateField(field, value) {
-    setForm((current) => ({
+  function updateProgramField(field, value) {
+    setProgramForm((current) => ({
       ...current,
       [field]: value,
     }));
   }
 
-  function validateForm() {
-    if (activeTab === "staff_members") {
-      if (!form.full_name.trim()) {
-        alert("Staff member name is required.");
-        return false;
-      }
-
-      return true;
-    }
-
-    if (!form.name.trim()) {
-      alert("Name is required.");
-      return false;
-    }
-
-    return true;
+  function updateCategoryField(field, value) {
+    setCategoryForm((current) => ({
+      ...current,
+      [field]: value,
+    }));
   }
 
-  function buildPayload() {
-    if (activeTab === "staff_members") {
-      return {
-        full_name: form.full_name.trim(),
-        title: form.title.trim() || null,
-        email: form.email.trim() || null,
-        phone: form.phone.trim() || null,
-        is_active: Boolean(form.is_active),
-      };
-    }
-
-    return {
-      name: form.name.trim(),
-      description: form.description.trim() || null,
-      is_active: Boolean(form.is_active),
-    };
+  function updateTopicField(field, value) {
+    setTopicForm((current) => ({
+      ...current,
+      [field]: value,
+    }));
   }
 
-  async function handleSubmit(event) {
+  function updateStaffField(field, value) {
+    setStaffForm((current) => ({
+      ...current,
+      [field]: value,
+    }));
+  }
+
+  function editProgram(program) {
+    setActiveTab("programs");
+    setEditingProgram(program);
+    setProgramForm({
+      name: program.name || "",
+      description: program.description || "",
+    });
+  }
+
+  function editCategory(category) {
+    setActiveTab("categories");
+    setEditingCategory(category);
+    setCategoryForm({
+      name: category.name || "",
+      description: category.description || "",
+    });
+  }
+
+  function editTopic(topic) {
+    setActiveTab("topics");
+    setEditingTopic(topic);
+    setTopicForm({
+      name: topic.name || "",
+      description: topic.description || "",
+    });
+  }
+
+  function editStaff(staff) {
+    setActiveTab("staff");
+    setEditingStaff(staff);
+    setStaffForm({
+      full_name: staff.full_name || "",
+      title: staff.title || "",
+      email: staff.email || "",
+      phone: staff.phone || "",
+    });
+  }
+
+  async function saveProgram(event) {
     event.preventDefault();
 
-    if (!validateForm()) return;
+    if (!programForm.name.trim()) {
+      alert("Program name is required.");
+      return;
+    }
 
     setSaving(true);
 
-    const payload = buildPayload();
+    const payload = {
+      name: programForm.name.trim(),
+      description: programForm.description.trim() || null,
+      is_active: true,
+    };
 
-    const result = editingRecord
-      ? await supabase
-          .from(activeConfig.table)
-          .update(payload)
-          .eq("id", editingRecord.id)
-          .select()
-          .single()
-      : await supabase
-          .from(activeConfig.table)
-          .insert(payload)
-          .select()
-          .single();
+    const result = editingProgram
+      ? await supabase.from("programs").update(payload).eq("id", editingProgram.id)
+      : await supabase.from("programs").insert(payload);
 
     setSaving(false);
 
     if (result.error) {
-      console.error("Settings save error:", result.error);
+      console.error("Error saving program:", result.error);
       alert(result.error.message);
       return;
     }
 
-    closeForm();
-    await loadAllData();
+    resetForms();
+    await loadSettings();
   }
 
-  async function toggleActive(record) {
-    const nextStatus = !record.is_active;
+  async function saveCategory(event) {
+    event.preventDefault();
+
+    if (!categoryForm.name.trim()) {
+      alert("Service category name is required.");
+      return;
+    }
+
+    setSaving(true);
+
+    const payload = {
+      name: categoryForm.name.trim(),
+      description: categoryForm.description.trim() || null,
+      is_active: true,
+    };
+
+    const result = editingCategory
+      ? await supabase
+          .from("service_categories")
+          .update(payload)
+          .eq("id", editingCategory.id)
+      : await supabase.from("service_categories").insert(payload);
+
+    setSaving(false);
+
+    if (result.error) {
+      console.error("Error saving service category:", result.error);
+      alert(result.error.message);
+      return;
+    }
+
+    resetForms();
+    await loadSettings();
+  }
+
+  async function saveTopic(event) {
+    event.preventDefault();
+
+    if (!topicForm.name.trim()) {
+      alert("Lesson topic name is required.");
+      return;
+    }
+
+    setSaving(true);
+
+    const payload = {
+      name: topicForm.name.trim(),
+      description: topicForm.description.trim() || null,
+      is_active: true,
+    };
+
+    const result = editingTopic
+      ? await supabase
+          .from("lesson_topics")
+          .update(payload)
+          .eq("id", editingTopic.id)
+      : await supabase.from("lesson_topics").insert(payload);
+
+    setSaving(false);
+
+    if (result.error) {
+      console.error("Error saving lesson topic:", result.error);
+      alert(result.error.message);
+      return;
+    }
+
+    resetForms();
+    await loadSettings();
+  }
+
+  async function saveStaff(event) {
+    event.preventDefault();
+
+    if (!staffForm.full_name.trim()) {
+      alert("Staff name is required.");
+      return;
+    }
+
+    setSaving(true);
+
+    const payload = {
+      full_name: staffForm.full_name.trim(),
+      title: staffForm.title.trim() || null,
+      email: staffForm.email.trim() || null,
+      phone: staffForm.phone.trim() || null,
+      is_active: true,
+    };
+
+    const result = editingStaff
+      ? await supabase
+          .from("staff_members")
+          .update(payload)
+          .eq("id", editingStaff.id)
+      : await supabase.from("staff_members").insert(payload);
+
+    setSaving(false);
+
+    if (result.error) {
+      console.error("Error saving staff member:", result.error);
+      alert(result.error.message);
+      return;
+    }
+
+    resetForms();
+    await loadSettings();
+  }
+
+  async function toggleActive(tableName, row) {
+    const nextStatus = !row.is_active;
 
     const confirmed = window.confirm(
-      `${nextStatus ? "Activate" : "Deactivate"} this record?`
+      nextStatus
+        ? "Reactivate this item?"
+        : "Archive this item? Existing records will keep their history."
     );
 
     if (!confirmed) return;
 
     const { error } = await supabase
-      .from(activeConfig.table)
+      .from(tableName)
       .update({ is_active: nextStatus })
-      .eq("id", record.id);
+      .eq("id", row.id);
 
     if (error) {
-      console.error("Status update error:", error);
+      console.error(`Error updating ${tableName}:`, error);
       alert(error.message);
       return;
     }
 
-    await loadAllData();
+    await loadSettings();
   }
 
-  function getRecordTitle(record) {
-    if (activeTab === "staff_members") return record.full_name;
-
-    return record.name;
+  function renderStatusBadge(row) {
+    return row.is_active ? (
+      <Badge variant="success">Active</Badge>
+    ) : (
+      <Badge variant="warning">Archived</Badge>
+    );
   }
 
-  function getRecordSubtitle(record) {
-    if (activeTab === "staff_members") {
-      const parts = [record.title, record.email, record.phone].filter(Boolean);
-      return parts.join(" · ") || "No additional details";
-    }
-
-    return record.description || "No description";
-  }
-
-  function renderFormFields() {
-    if (activeTab === "staff_members") {
-      return (
-        <div className="form-grid">
-          <Input
-            id="full_name"
-            label="Full Name"
-            value={form.full_name}
-            onChange={(event) => updateField("full_name", event.target.value)}
-            placeholder="Katie Ballinger"
-            required
-          />
-
-          <Input
-            id="title"
-            label="Title"
-            value={form.title}
-            onChange={(event) => updateField("title", event.target.value)}
-            placeholder="GaitWay Volunteer / Instructor"
-          />
-
-          <Input
-            id="email"
-            label="Email"
-            type="email"
-            value={form.email}
-            onChange={(event) => updateField("email", event.target.value)}
-            placeholder="Optional"
-          />
-
-          <Input
-            id="phone"
-            label="Phone"
-            value={form.phone}
-            onChange={(event) => updateField("phone", event.target.value)}
-            placeholder="Optional"
-          />
-        </div>
-      );
-    }
-
+  function renderPrograms() {
     return (
       <>
-        <div className="form-grid">
-          <Input
-            id="name"
-            label="Name"
-            value={form.name}
-            onChange={(event) => updateField("name", event.target.value)}
-            placeholder="Enter name"
-            required
-          />
-        </div>
+        <Card>
+          <div className="card-header">
+            <div>
+              <h3>{editingProgram ? "Edit Program" : "Add Program"}</h3>
+            </div>
+          </div>
 
-        <label className="field field--full">
-          <span className="field__label">Description</span>
-          <textarea
-            className="input textarea"
-            value={form.description}
-            onChange={(event) => updateField("description", event.target.value)}
-            placeholder="Optional description..."
-          />
-        </label>
+          <form onSubmit={saveProgram}>
+            <div className="form-grid">
+              <Input
+                id="program-name"
+                label="Program Name"
+                value={programForm.name}
+                onChange={(event) =>
+                  updateProgramField("name", event.target.value)
+                }
+                placeholder="Example: DCA"
+                required
+              />
+
+              <Input
+                id="program-description"
+                label="Description"
+                value={programForm.description}
+                onChange={(event) =>
+                  updateProgramField("description", event.target.value)
+                }
+                placeholder="Optional"
+              />
+            </div>
+
+            <div className="form-actions">
+              <Button type="submit" disabled={saving}>
+                <Save size={17} />
+                {saving
+                  ? "Saving..."
+                  : editingProgram
+                  ? "Save Changes"
+                  : "Add Program"}
+              </Button>
+
+              {editingProgram && (
+                <Button type="button" variant="secondary" onClick={resetForms}>
+                  Cancel
+                </Button>
+              )}
+            </div>
+          </form>
+        </Card>
+
+        <SettingsList
+          title="Programs"
+          rows={programs}
+          nameField="name"
+          emptyText="No programs found."
+          onEdit={editProgram}
+          onToggle={(row) => toggleActive("programs", row)}
+          renderStatusBadge={renderStatusBadge}
+        />
+      </>
+    );
+  }
+
+  function renderCategories() {
+    return (
+      <>
+        <Card>
+          <div className="card-header">
+            <div>
+              <h3>
+                {editingCategory ? "Edit Service Category" : "Add Service Category"}
+              </h3>
+            </div>
+          </div>
+
+          <form onSubmit={saveCategory}>
+            <div className="form-grid">
+              <Input
+                id="category-name"
+                label="Category Name"
+                value={categoryForm.name}
+                onChange={(event) =>
+                  updateCategoryField("name", event.target.value)
+                }
+                placeholder="Example: Horsemanship"
+                required
+              />
+
+              <Input
+                id="category-description"
+                label="Description"
+                value={categoryForm.description}
+                onChange={(event) =>
+                  updateCategoryField("description", event.target.value)
+                }
+                placeholder="Optional"
+              />
+            </div>
+
+            <div className="form-actions">
+              <Button type="submit" disabled={saving}>
+                <Save size={17} />
+                {saving
+                  ? "Saving..."
+                  : editingCategory
+                  ? "Save Changes"
+                  : "Add Category"}
+              </Button>
+
+              {editingCategory && (
+                <Button type="button" variant="secondary" onClick={resetForms}>
+                  Cancel
+                </Button>
+              )}
+            </div>
+          </form>
+        </Card>
+
+        <SettingsList
+          title="Service Categories"
+          rows={serviceCategories}
+          nameField="name"
+          emptyText="No service categories found."
+          onEdit={editCategory}
+          onToggle={(row) => toggleActive("service_categories", row)}
+          renderStatusBadge={renderStatusBadge}
+        />
+      </>
+    );
+  }
+
+  function renderTopics() {
+    return (
+      <>
+        <Card>
+          <div className="card-header">
+            <div>
+              <h3>{editingTopic ? "Edit Lesson Topic" : "Add Lesson Topic"}</h3>
+            </div>
+          </div>
+
+          <form onSubmit={saveTopic}>
+            <div className="form-grid">
+              <Input
+                id="topic-name"
+                label="Topic Name"
+                value={topicForm.name}
+                onChange={(event) =>
+                  updateTopicField("name", event.target.value)
+                }
+                placeholder="Example: Horse Safety"
+                required
+              />
+
+              <Input
+                id="topic-description"
+                label="Description"
+                value={topicForm.description}
+                onChange={(event) =>
+                  updateTopicField("description", event.target.value)
+                }
+                placeholder="Optional"
+              />
+            </div>
+
+            <div className="form-actions">
+              <Button type="submit" disabled={saving}>
+                <Save size={17} />
+                {saving ? "Saving..." : editingTopic ? "Save Changes" : "Add Topic"}
+              </Button>
+
+              {editingTopic && (
+                <Button type="button" variant="secondary" onClick={resetForms}>
+                  Cancel
+                </Button>
+              )}
+            </div>
+          </form>
+        </Card>
+
+        <SettingsList
+          title="Lesson Topics"
+          rows={lessonTopics}
+          nameField="name"
+          emptyText="No lesson topics found."
+          onEdit={editTopic}
+          onToggle={(row) => toggleActive("lesson_topics", row)}
+          renderStatusBadge={renderStatusBadge}
+        />
+      </>
+    );
+  }
+
+  function renderStaff() {
+    return (
+      <>
+        <Card>
+          <div className="card-header">
+            <div>
+              <h3>{editingStaff ? "Edit Staff Member" : "Add Staff Member"}</h3>
+            </div>
+          </div>
+
+          <form onSubmit={saveStaff}>
+            <div className="form-grid">
+              <Input
+                id="staff-name"
+                label="Full Name"
+                value={staffForm.full_name}
+                onChange={(event) =>
+                  updateStaffField("full_name", event.target.value)
+                }
+                placeholder="Staff name"
+                required
+              />
+
+              <Input
+                id="staff-title"
+                label="Title"
+                value={staffForm.title}
+                onChange={(event) =>
+                  updateStaffField("title", event.target.value)
+                }
+                placeholder="Optional"
+              />
+
+              <Input
+                id="staff-email"
+                label="Email"
+                type="email"
+                value={staffForm.email}
+                onChange={(event) =>
+                  updateStaffField("email", event.target.value)
+                }
+                placeholder="Optional"
+              />
+
+              <Input
+                id="staff-phone"
+                label="Phone"
+                value={staffForm.phone}
+                onChange={(event) =>
+                  updateStaffField("phone", event.target.value)
+                }
+                placeholder="Optional"
+              />
+            </div>
+
+            <div className="form-actions">
+              <Button type="submit" disabled={saving}>
+                <Save size={17} />
+                {saving
+                  ? "Saving..."
+                  : editingStaff
+                  ? "Save Changes"
+                  : "Add Staff Member"}
+              </Button>
+
+              {editingStaff && (
+                <Button type="button" variant="secondary" onClick={resetForms}>
+                  Cancel
+                </Button>
+              )}
+            </div>
+          </form>
+        </Card>
+
+        <SettingsList
+          title="Staff Members"
+          rows={staffMembers}
+          nameField="full_name"
+          emptyText="No staff members found."
+          onEdit={editStaff}
+          onToggle={(row) => toggleActive("staff_members", row)}
+          renderStatusBadge={renderStatusBadge}
+          renderMeta={(row) => (
+            <>
+              {row.title && <span>{row.title}</span>}
+              {row.email && <span>{row.email}</span>}
+              {row.phone && <span>{row.phone}</span>}
+            </>
+          )}
+        />
       </>
     );
   }
@@ -387,11 +674,12 @@ function SettingsPage() {
     <div className="page">
       <div className="page__header">
         <div>
-          <p className="eyebrow">System</p>
+          <p className="eyebrow">System Setup</p>
           <h2>Settings</h2>
+          <p className="muted">Manage programs, services, lesson topics, and staff.</p>
         </div>
 
-        <Button variant="secondary" onClick={loadAllData} disabled={loading}>
+        <Button variant="secondary" onClick={loadSettings} disabled={loading}>
           <RefreshCcw size={17} />
           {loading ? "Refreshing..." : "Refresh"}
         </Button>
@@ -399,7 +687,7 @@ function SettingsPage() {
 
       <Card>
         <div className="report-tabs">
-          {tabs.map((tab) => (
+          {settingTabs.map((tab) => (
             <button
               key={tab.id}
               type="button"
@@ -408,7 +696,10 @@ function SettingsPage() {
                   ? "report-tab report-tab--active"
                   : "report-tab"
               }
-              onClick={() => handleTabChange(tab.id)}
+              onClick={() => {
+                setActiveTab(tab.id);
+                resetForms();
+              }}
             >
               {tab.label}
             </button>
@@ -416,137 +707,65 @@ function SettingsPage() {
         </div>
       </Card>
 
-      <Card>
-        <div className="page__header">
-          <div>
-            <p className="eyebrow">{activeConfig.label}</p>
-            <h3>Manage {activeConfig.label}</h3>
-            <p className="muted">
-              Add, edit, activate, or deactivate records used throughout the
-              system.
-            </p>
-          </div>
-
-          <Button onClick={openCreateForm}>
-            <Plus size={17} />
-            Add {activeConfig.label.slice(0, -1)}
-          </Button>
-        </div>
-
-        <div className="toolbar settings-toolbar">
-          <div className="search-box">
-            <input
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder={`Search ${activeConfig.label.toLowerCase()}...`}
-            />
-          </div>
-        </div>
-      </Card>
-
-      {showForm && (
-        <Card>
-          <div className="page__header">
-            <div>
-              <p className="eyebrow">
-                {editingRecord ? "Edit Record" : "New Record"}
-              </p>
-              <h3>
-                {editingRecord
-                  ? `Edit ${activeConfig.label.slice(0, -1)}`
-                  : `Add ${activeConfig.label.slice(0, -1)}`}
-              </h3>
-            </div>
-
-            <Button variant="ghost" onClick={closeForm}>
-              Cancel
-            </Button>
-          </div>
-
-          <form onSubmit={handleSubmit}>
-            {renderFormFields()}
-
-            <label className="checkbox-row">
-              <input
-                type="checkbox"
-                checked={form.is_active}
-                onChange={(event) =>
-                  updateField("is_active", event.target.checked)
-                }
-              />
-              <span>Active</span>
-            </label>
-
-            <div className="form-actions">
-              <Button type="submit" disabled={saving}>
-                {saving
-                  ? "Saving..."
-                  : editingRecord
-                  ? "Save Changes"
-                  : "Create Record"}
-              </Button>
-
-              <Button type="button" variant="secondary" onClick={closeForm}>
-                Cancel
-              </Button>
-            </div>
-          </form>
-        </Card>
-      )}
-
-      <Card>
-        <div className="card-header">
-          <div>
-            <h3>{activeConfig.label}</h3>
-            <p className="muted">
-              {loading
-                ? "Loading records..."
-                : `${filteredRecords.length} record(s) found.`}
-            </p>
-          </div>
-        </div>
-
-        <div className="settings-list">
-          {!loading && filteredRecords.length === 0 && (
-            <p className="muted">No records found.</p>
-          )}
-
-          {filteredRecords.map((record) => (
-            <div key={record.id} className="settings-item">
-              <div>
-                <div className="settings-item__title-row">
-                  <h4>{getRecordTitle(record)}</h4>
-                  <Badge variant={record.is_active ? "success" : "warning"}>
-                    {record.is_active ? "Active" : "Inactive"}
-                  </Badge>
-                </div>
-
-                <p className="muted">{getRecordSubtitle(record)}</p>
-              </div>
-
-              <div className="settings-item__actions">
-                <Button
-                  type="button"
-                  variant="secondary"
-                  onClick={() => openEditForm(record)}
-                >
-                  <Edit size={16} />
-                  Edit
-                </Button>
-
-                <Button
-                  type="button"
-                  variant="ghost"
-                  onClick={() => toggleActive(record)}
-                >
-                  {record.is_active ? "Deactivate" : "Activate"}
-                </Button>
-              </div>
-            </div>
-          ))}
-        </div>
-      </Card>
+      {activeTab === "programs" && renderPrograms()}
+      {activeTab === "categories" && renderCategories()}
+      {activeTab === "topics" && renderTopics()}
+      {activeTab === "staff" && renderStaff()}
     </div>
+  );
+}
+
+function SettingsList({
+  title,
+  rows,
+  nameField,
+  emptyText,
+  onEdit,
+  onToggle,
+  renderStatusBadge,
+  renderMeta,
+}) {
+  return (
+    <Card>
+      <div className="card-header">
+        <div>
+          <h3>{title}</h3>
+          <p className="muted">{rows.length} item(s) found.</p>
+        </div>
+      </div>
+
+      <div className="settings-list">
+        {rows.length === 0 && (
+          <div className="empty-state">
+            <p>{emptyText}</p>
+          </div>
+        )}
+
+        {rows.map((row) => (
+          <div key={row.id} className="settings-list-card">
+            <div>
+              <strong>{row[nameField]}</strong>
+
+              {row.description && <span>{row.description}</span>}
+
+              {renderMeta && <div className="settings-list-meta">{renderMeta(row)}</div>}
+            </div>
+
+            <div className="settings-list-actions">
+              {renderStatusBadge(row)}
+
+              <Button variant="secondary" onClick={() => onEdit(row)}>
+                Edit
+              </Button>
+
+              <Button variant="ghost" onClick={() => onToggle(row)}>
+                {row.is_active ? "Archive" : "Reactivate"}
+              </Button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </Card>
   );
 }
 

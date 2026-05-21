@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
   ChevronLeft,
@@ -22,7 +22,8 @@ const emptyForm = {
   participant_code: "",
   first_name: "",
   last_name: "",
-  age: "",
+  date_of_birth: "",
+  start_date: "",
   zip_code: "",
   program_id: "",
   kiosk_pin: "",
@@ -50,10 +51,31 @@ function ParticipantsPage() {
   const [historyPage, setHistoryPage] = useState(0);
   const [historyHasMore, setHistoryHasMore] = useState(false);
 
+  const formRef = useRef(null);
+  const detailsRef = useRef(null);
+
   useEffect(() => {
     document.title = "Participants | GaitWay Internal";
     loadData();
   }, []);
+
+  useEffect(() => {
+    if (showForm && formRef.current) {
+      formRef.current.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    }
+  }, [showForm, editingParticipant]);
+
+  useEffect(() => {
+    if (selectedParticipant && detailsRef.current) {
+      detailsRef.current.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    }
+  }, [selectedParticipant]);
 
   async function loadData() {
     setLoading(true);
@@ -67,6 +89,8 @@ function ParticipantsPage() {
           participant_code,
           first_name,
           last_name,
+          date_of_birth,
+          start_date,
           age,
           zip_code,
           kiosk_pin,
@@ -164,12 +188,18 @@ function ParticipantsPage() {
       const fullName =
         `${participant.first_name} ${participant.last_name}`.toLowerCase();
 
+      const ageValue = calculateAge(participant.date_of_birth);
+      const ageText = ageValue === "-" ? "" : String(ageValue);
+
       return (
         participant.participant_code?.toLowerCase().includes(value) ||
         fullName.includes(value) ||
         participant.zip_code?.toLowerCase().includes(value) ||
         participant.programs?.name?.toLowerCase().includes(value) ||
-        participant.status?.toLowerCase().includes(value)
+        participant.status?.toLowerCase().includes(value) ||
+        participant.start_date?.toLowerCase().includes(value) ||
+        participant.date_of_birth?.toLowerCase().includes(value) ||
+        ageText.includes(value)
       );
     });
   }, [participants, search]);
@@ -189,7 +219,8 @@ function ParticipantsPage() {
       participant_code: participant.participant_code || "",
       first_name: participant.first_name || "",
       last_name: participant.last_name || "",
-      age: participant.age ?? "",
+      date_of_birth: participant.date_of_birth || "",
+      start_date: participant.start_date || "",
       zip_code: participant.zip_code || "",
       program_id: participant.program_id || "",
       kiosk_pin: participant.kiosk_pin || "",
@@ -270,11 +301,15 @@ function ParticipantsPage() {
 
     setSaving(true);
 
+    const calculatedAge = calculateAge(form.date_of_birth);
+
     const payload = {
       participant_code: form.participant_code.trim(),
       first_name: form.first_name.trim(),
       last_name: form.last_name.trim(),
-      age: form.age ? Number(form.age) : null,
+      date_of_birth: form.date_of_birth || null,
+      start_date: form.start_date || null,
+      age: calculatedAge === "-" ? null : calculatedAge,
       zip_code: form.zip_code.trim() || null,
       program_id: form.program_id || null,
       kiosk_pin: form.kiosk_pin.trim() || null,
@@ -298,6 +333,8 @@ function ParticipantsPage() {
             participant_code,
             first_name,
             last_name,
+            date_of_birth,
+            start_date,
             age,
             zip_code,
             kiosk_pin,
@@ -325,6 +362,8 @@ function ParticipantsPage() {
             participant_code,
             first_name,
             last_name,
+            date_of_birth,
+            start_date,
             age,
             zip_code,
             kiosk_pin,
@@ -379,6 +418,25 @@ function ParticipantsPage() {
     }
 
     await loadData();
+  }
+
+  function calculateAge(dateOfBirth) {
+    if (!dateOfBirth) return "-";
+
+    const birthDate = new Date(`${dateOfBirth}T00:00:00`);
+    const today = new Date();
+
+    if (Number.isNaN(birthDate.getTime())) return "-";
+
+    let age = today.getFullYear() - birthDate.getFullYear();
+    const monthDifference = today.getMonth() - birthDate.getMonth();
+    const dayDifference = today.getDate() - birthDate.getDate();
+
+    if (monthDifference < 0 || (monthDifference === 0 && dayDifference < 0)) {
+      age -= 1;
+    }
+
+    return age >= 0 ? age : "-";
   }
 
   function formatDate(value) {
@@ -443,6 +501,8 @@ function ParticipantsPage() {
     return "default";
   }
 
+  const formAge = calculateAge(form.date_of_birth);
+
   return (
     <div className="page">
       <div className="page__header">
@@ -465,396 +525,434 @@ function ParticipantsPage() {
       </div>
 
       <Card>
-        <div className="toolbar">
+        <div className="toolbar toolbar--wrap">
           <div className="search-box">
             <Search size={18} />
             <input
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search by Client ID, name, zip code, program, or status..."
+              placeholder="Search by Client ID, name, zip code, program, status, DOB, or start date..."
             />
           </div>
         </div>
       </Card>
 
       {showForm && (
-        <Card>
-          <div className="page__header">
-            <div>
-              <p className="eyebrow">
-                {editingParticipant ? "Edit Record" : "New Record"}
-              </p>
-              <h3>
-                {editingParticipant ? "Edit Participant" : "Add Participant"}
-              </h3>
-            </div>
+        <div ref={formRef}>
+          <Card>
+            <div className="page__header">
+              <div>
+                <p className="eyebrow">
+                  {editingParticipant ? "Edit Record" : "New Record"}
+                </p>
+                <h3>
+                  {editingParticipant ? "Edit Participant" : "Add Participant"}
+                </h3>
+              </div>
 
-            <Button variant="ghost" onClick={closeForm}>
-              Cancel
-            </Button>
-          </div>
-
-          <form onSubmit={handleSubmit}>
-            <div className="form-grid">
-              <Input
-                id="participant_code"
-                label="Client ID"
-                value={form.participant_code}
-                onChange={(event) =>
-                  updateField("participant_code", event.target.value)
-                }
-                placeholder="DM12"
-                required
-              />
-
-              <Select
-                id="program_id"
-                label="Program"
-                value={form.program_id}
-                onChange={(event) =>
-                  updateField("program_id", event.target.value)
-                }
-              >
-                <option value="">Select program</option>
-                {programs.map((program) => (
-                  <option key={program.id} value={program.id}>
-                    {program.name}
-                  </option>
-                ))}
-              </Select>
-
-              <Input
-                id="first_name"
-                label="First Name"
-                value={form.first_name}
-                onChange={(event) =>
-                  updateField("first_name", event.target.value)
-                }
-                placeholder="Olivia"
-                required
-              />
-
-              <Input
-                id="last_name"
-                label="Last Name"
-                value={form.last_name}
-                onChange={(event) =>
-                  updateField("last_name", event.target.value)
-                }
-                placeholder="M."
-                required
-              />
-
-              <Input
-                id="age"
-                label="Age"
-                type="number"
-                min="0"
-                value={form.age}
-                onChange={(event) => updateField("age", event.target.value)}
-              />
-
-              <Input
-                id="zip_code"
-                label="Zip Code"
-                value={form.zip_code}
-                onChange={(event) =>
-                  updateField("zip_code", event.target.value)
-                }
-                placeholder="63050"
-              />
-
-              <Input
-                id="kiosk_pin"
-                label="Kiosk PIN / Code"
-                value={form.kiosk_pin}
-                onChange={(event) =>
-                  updateField("kiosk_pin", event.target.value)
-                }
-                placeholder="Optional"
-              />
-
-              <Input
-                id="phone"
-                label="Phone"
-                value={form.phone}
-                onChange={(event) => updateField("phone", event.target.value)}
-                placeholder="Optional"
-              />
-
-              <Input
-                id="email"
-                label="Email"
-                type="email"
-                value={form.email}
-                onChange={(event) => updateField("email", event.target.value)}
-                placeholder="Optional"
-              />
-
-              <Input
-                id="emergency_contact_name"
-                label="Emergency Contact Name"
-                value={form.emergency_contact_name}
-                onChange={(event) =>
-                  updateField("emergency_contact_name", event.target.value)
-                }
-                placeholder="Optional"
-              />
-
-              <Input
-                id="emergency_contact_phone"
-                label="Emergency Contact Phone"
-                value={form.emergency_contact_phone}
-                onChange={(event) =>
-                  updateField("emergency_contact_phone", event.target.value)
-                }
-                placeholder="Optional"
-              />
-
-              <Input
-                id="address"
-                label="Address"
-                value={form.address}
-                onChange={(event) => updateField("address", event.target.value)}
-                placeholder="Optional"
-              />
-            </div>
-
-            <label className="field field--full">
-              <span className="field__label">Notes</span>
-              <textarea
-                className="input textarea"
-                value={form.notes}
-                onChange={(event) => updateField("notes", event.target.value)}
-                placeholder="Optional internal notes..."
-              />
-            </label>
-
-            <div className="form-actions">
-              <Button type="submit" disabled={saving}>
-                {saving
-                  ? "Saving..."
-                  : editingParticipant
-                  ? "Save Changes"
-                  : "Create Participant"}
-              </Button>
-
-              <Button type="button" variant="secondary" onClick={closeForm}>
+              <Button variant="ghost" onClick={closeForm}>
                 Cancel
               </Button>
             </div>
-          </form>
-        </Card>
+
+            <form onSubmit={handleSubmit}>
+              <div className="form-grid">
+                <Input
+                  id="participant_code"
+                  label="Client ID"
+                  value={form.participant_code}
+                  onChange={(event) =>
+                    updateField("participant_code", event.target.value)
+                  }
+                  placeholder="DM12"
+                  required
+                />
+
+                <Select
+                  id="program_id"
+                  label="Program"
+                  value={form.program_id}
+                  onChange={(event) =>
+                    updateField("program_id", event.target.value)
+                  }
+                >
+                  <option value="">Select program</option>
+                  {programs.map((program) => (
+                    <option key={program.id} value={program.id}>
+                      {program.name}
+                    </option>
+                  ))}
+                </Select>
+
+                <Input
+                  id="first_name"
+                  label="First Name"
+                  value={form.first_name}
+                  onChange={(event) =>
+                    updateField("first_name", event.target.value)
+                  }
+                  placeholder="Olivia"
+                  required
+                />
+
+                <Input
+                  id="last_name"
+                  label="Last Name"
+                  value={form.last_name}
+                  onChange={(event) =>
+                    updateField("last_name", event.target.value)
+                  }
+                  placeholder="M."
+                  required
+                />
+
+                <Input
+                  id="date_of_birth"
+                  label="Date of Birth"
+                  type="date"
+                  value={form.date_of_birth}
+                  onChange={(event) =>
+                    updateField("date_of_birth", event.target.value)
+                  }
+                />
+
+                <Input
+                  id="calculated-age"
+                  label="Calculated Age"
+                  value={formAge}
+                  readOnly
+                />
+
+                <Input
+                  id="start_date"
+                  label="Started Date"
+                  type="date"
+                  value={form.start_date}
+                  onChange={(event) =>
+                    updateField("start_date", event.target.value)
+                  }
+                />
+
+                <Input
+                  id="zip_code"
+                  label="Zip Code"
+                  value={form.zip_code}
+                  onChange={(event) =>
+                    updateField("zip_code", event.target.value)
+                  }
+                  placeholder="63050"
+                />
+
+                <Input
+                  id="kiosk_pin"
+                  label="Kiosk PIN / Code"
+                  value={form.kiosk_pin}
+                  onChange={(event) =>
+                    updateField("kiosk_pin", event.target.value)
+                  }
+                  placeholder="Optional"
+                />
+
+                <Input
+                  id="phone"
+                  label="Phone"
+                  value={form.phone}
+                  onChange={(event) => updateField("phone", event.target.value)}
+                  placeholder="Optional"
+                />
+
+                <Input
+                  id="email"
+                  label="Email"
+                  type="email"
+                  value={form.email}
+                  onChange={(event) => updateField("email", event.target.value)}
+                  placeholder="Optional"
+                />
+
+                <Input
+                  id="address"
+                  label="Address"
+                  value={form.address}
+                  onChange={(event) =>
+                    updateField("address", event.target.value)
+                  }
+                  placeholder="Optional"
+                />
+
+                <Input
+                  id="emergency_contact_name"
+                  label="Emergency Contact Name"
+                  value={form.emergency_contact_name}
+                  onChange={(event) =>
+                    updateField("emergency_contact_name", event.target.value)
+                  }
+                  placeholder="Optional"
+                />
+
+                <Input
+                  id="emergency_contact_phone"
+                  label="Emergency Contact Phone"
+                  value={form.emergency_contact_phone}
+                  onChange={(event) =>
+                    updateField("emergency_contact_phone", event.target.value)
+                  }
+                  placeholder="Optional"
+                />
+              </div>
+
+              <label className="field field--full">
+                <span className="field__label">Notes</span>
+                <textarea
+                  className="input textarea"
+                  value={form.notes}
+                  onChange={(event) => updateField("notes", event.target.value)}
+                  placeholder="Optional internal notes..."
+                />
+              </label>
+
+              <div className="form-actions">
+                <Button type="submit" disabled={saving}>
+                  {saving
+                    ? "Saving..."
+                    : editingParticipant
+                    ? "Save Changes"
+                    : "Create Participant"}
+                </Button>
+
+                <Button type="button" variant="secondary" onClick={closeForm}>
+                  Cancel
+                </Button>
+              </div>
+            </form>
+          </Card>
+        </div>
       )}
 
       {selectedParticipant && (
-        <Card>
-          <div className="page__header">
-            <div>
-              <p className="eyebrow">Participant Profile</p>
-              <h3>
-                {selectedParticipant.participant_code} ·{" "}
-                {selectedParticipant.first_name} {selectedParticipant.last_name}
-              </h3>
-            </div>
+        <div ref={detailsRef}>
+          <Card>
+            <div className="page__header">
+              <div>
+                <p className="eyebrow">Participant Profile</p>
+                <h3>
+                  {selectedParticipant.participant_code} ·{" "}
+                  {selectedParticipant.first_name} {selectedParticipant.last_name}
+                </h3>
+              </div>
 
-            <div className="page-actions">
-              <Button
-                variant="secondary"
-                onClick={() => openEditForm(selectedParticipant)}
-              >
-                <Edit size={16} />
-                Edit
-              </Button>
+              <div className="page-actions">
+                <Button
+                  variant="secondary"
+                  onClick={() => openEditForm(selectedParticipant)}
+                >
+                  <Edit size={16} />
+                  Edit
+                </Button>
 
-              <Button variant="ghost" onClick={closeDetails}>
-                Close
-              </Button>
-            </div>
-          </div>
-
-          <div className="participant-profile-grid">
-            <div className="profile-panel">
-              <p className="eyebrow">Basic Information</p>
-
-              <div className="profile-info-list">
-                <div>
-                  <span>Program</span>
-                  <strong>{selectedParticipant.programs?.name || "-"}</strong>
-                </div>
-
-                <div>
-                  <span>Age</span>
-                  <strong>{selectedParticipant.age ?? "-"}</strong>
-                </div>
-
-                <div>
-                  <span>Zip Code</span>
-                  <strong>{selectedParticipant.zip_code || "-"}</strong>
-                </div>
-
-                <div>
-                  <span>Status</span>
-                  <Badge variant={getStatusVariant(selectedParticipant.status)}>
-                    {formatStatusLabel(selectedParticipant.status)}
-                  </Badge>
-                </div>
-
-                <div>
-                  <span>Phone</span>
-                  <strong>{selectedParticipant.phone || "-"}</strong>
-                </div>
-
-                <div>
-                  <span>Email</span>
-                  <strong>{selectedParticipant.email || "-"}</strong>
-                </div>
-
-                <div>
-                  <span>Address</span>
-                  <strong>{selectedParticipant.address || "-"}</strong>
-                </div>
-
-                <div>
-                  <span>Kiosk PIN</span>
-                  <strong>{selectedParticipant.kiosk_pin || "-"}</strong>
-                </div>
+                <Button variant="ghost" onClick={closeDetails}>
+                  Close
+                </Button>
               </div>
             </div>
 
-            <div className="profile-panel">
-              <p className="eyebrow">Emergency Contact</p>
+            <div className="participant-profile-grid">
+              <div className="profile-panel">
+                <p className="eyebrow">Basic Information</p>
 
-              <div className="profile-info-list">
-                <div>
-                  <span>Name</span>
-                  <strong>
-                    {selectedParticipant.emergency_contact_name || "-"}
-                  </strong>
-                </div>
+                <div className="profile-info-list">
+                  <div>
+                    <span>Program</span>
+                    <strong>{selectedParticipant.programs?.name || "-"}</strong>
+                  </div>
 
-                <div>
-                  <span>Phone</span>
-                  <strong>
-                    {selectedParticipant.emergency_contact_phone || "-"}
-                  </strong>
+                  <div>
+                    <span>Date of Birth</span>
+                    <strong>
+                      {formatDate(selectedParticipant.date_of_birth)}
+                    </strong>
+                  </div>
+
+                  <div>
+                    <span>Age</span>
+                    <strong>
+                      {calculateAge(selectedParticipant.date_of_birth)}
+                    </strong>
+                  </div>
+
+                  <div>
+                    <span>Started</span>
+                    <strong>{formatDate(selectedParticipant.start_date)}</strong>
+                  </div>
+
+                  <div>
+                    <span>Zip Code</span>
+                    <strong>{selectedParticipant.zip_code || "-"}</strong>
+                  </div>
+
+                  <div>
+                    <span>Status</span>
+                    <Badge variant={getStatusVariant(selectedParticipant.status)}>
+                      {formatStatusLabel(selectedParticipant.status)}
+                    </Badge>
+                  </div>
+
+                  <div>
+                    <span>Phone</span>
+                    <strong>{selectedParticipant.phone || "-"}</strong>
+                  </div>
+
+                  <div>
+                    <span>Email</span>
+                    <strong>{selectedParticipant.email || "-"}</strong>
+                  </div>
+
+                  <div>
+                    <span>Address</span>
+                    <strong>{selectedParticipant.address || "-"}</strong>
+                  </div>
+
+                  <div>
+                    <span>Kiosk PIN</span>
+                    <strong>{selectedParticipant.kiosk_pin || "-"}</strong>
+                  </div>
                 </div>
               </div>
 
-              <div className="section-divider"></div>
+              <div className="profile-panel">
+                <p className="eyebrow">Emergency Contact</p>
 
-              <p className="eyebrow">Internal Notes</p>
-              <p className="muted">
-                {selectedParticipant.notes || "No notes added."}
-              </p>
+                <div className="profile-info-list">
+                  <div>
+                    <span>Name</span>
+                    <strong>
+                      {selectedParticipant.emergency_contact_name || "-"}
+                    </strong>
+                  </div>
+
+                  <div>
+                    <span>Phone</span>
+                    <strong>
+                      {selectedParticipant.emergency_contact_phone || "-"}
+                    </strong>
+                  </div>
+                </div>
+
+                <div className="section-divider"></div>
+
+                <p className="eyebrow">Internal Notes</p>
+                <p className="muted">
+                  {selectedParticipant.notes || "No notes added."}
+                </p>
+              </div>
             </div>
-          </div>
 
-          <div className="section-divider"></div>
+            <div className="section-divider"></div>
 
-          <div className="card-header">
-            <div>
-              <p className="eyebrow">History</p>
-              <h3>Recent Attendance</h3>
-              <p className="muted">
-                {historyLoading
-                  ? "Loading attendance history..."
-                  : `Showing page ${historyPage + 1}.`}
-              </p>
+            <div className="card-header">
+              <div>
+                <p className="eyebrow">History</p>
+                <h3>Recent Attendance</h3>
+                <p className="muted">
+                  {historyLoading
+                    ? "Loading attendance history..."
+                    : `Showing page ${historyPage + 1}.`}
+                </p>
+              </div>
+
+              <div className="pagination-actions">
+                <Button
+                  variant="secondary"
+                  onClick={refreshCurrentHistory}
+                  disabled={historyLoading}
+                >
+                  <RefreshCcw size={16} />
+                  Refresh
+                </Button>
+
+                <Button
+                  variant="secondary"
+                  onClick={goToPreviousHistoryPage}
+                  disabled={historyLoading || historyPage === 0}
+                >
+                  <ChevronLeft size={16} />
+                  Previous
+                </Button>
+
+                <Button
+                  variant="secondary"
+                  onClick={goToNextHistoryPage}
+                  disabled={historyLoading || !historyHasMore}
+                >
+                  Next
+                  <ChevronRight size={16} />
+                </Button>
+              </div>
             </div>
 
-            <div className="pagination-actions">
-              <Button
-                variant="secondary"
-                onClick={refreshCurrentHistory}
-                disabled={historyLoading}
-              >
-                <RefreshCcw size={16} />
-                Refresh
-              </Button>
-
-              <Button
-                variant="secondary"
-                onClick={goToPreviousHistoryPage}
-                disabled={historyLoading || historyPage === 0}
-              >
-                <ChevronLeft size={16} />
-                Previous
-              </Button>
-
-              <Button
-                variant="secondary"
-                onClick={goToNextHistoryPage}
-                disabled={historyLoading || !historyHasMore}
-              >
-                Next
-                <ChevronRight size={16} />
-              </Button>
-            </div>
-          </div>
-
-          <div className="table-wrap">
-            <table className="responsive-table">
-              <thead>
-                <tr>
-                  <th>Date</th>
-                  <th>Schedule</th>
-                  <th>Clock In</th>
-                  <th>Clock Out</th>
-                  <th>Hours</th>
-                  <th>Happy Scores</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
-
-              <tbody>
-                {!historyLoading && attendanceHistory.length === 0 && (
+            <div className="table-wrap">
+              <table className="responsive-table">
+                <thead>
                   <tr>
-                    <td colSpan="7" className="empty-cell">
-                      No attendance history found.
-                    </td>
+                    <th>Date</th>
+                    <th>Schedule</th>
+                    <th>Clock In</th>
+                    <th>Clock Out</th>
+                    <th>Hours</th>
+                    <th>Happy Scores</th>
+                    <th>Status</th>
                   </tr>
-                )}
+                </thead>
 
-                {attendanceHistory.map((record) => (
-                  <tr key={record.id}>
-                    <td data-label="Date">
-                      {formatDate(record.attendance_date)}
-                    </td>
+                <tbody>
+                  {!historyLoading && attendanceHistory.length === 0 && (
+                    <tr>
+                      <td colSpan="7" className="empty-cell">
+                        No attendance history found.
+                      </td>
+                    </tr>
+                  )}
 
-                    <td data-label="Schedule">
-                      {record.scheduled_shifts?.title ||
-                        "Unscheduled / Make-Up Shift"}
-                    </td>
+                  {attendanceHistory.map((record) => (
+                    <tr key={record.id}>
+                      <td data-label="Date">
+                        {formatDate(record.attendance_date)}
+                      </td>
 
-                    <td data-label="Clock In">
-                      {formatTime(record.clock_in_at)}
-                    </td>
+                      <td data-label="Schedule">
+                        {record.scheduled_shifts?.title ||
+                          "Unscheduled / Make-Up Shift"}
+                      </td>
 
-                    <td data-label="Clock Out">
-                      {formatTime(record.clock_out_at)}
-                    </td>
+                      <td data-label="Clock In">
+                        {formatTime(record.clock_in_at)}
+                      </td>
 
-                    <td data-label="Hours">
-                      {calculateHours(record.clock_in_at, record.clock_out_at)}
-                    </td>
+                      <td data-label="Clock Out">
+                        {formatTime(record.clock_out_at)}
+                      </td>
 
-                    <td data-label="Happy Scores">
-                      In: {record.happy_score_in ?? "-"} / Out:{" "}
-                      {record.happy_score_out ?? "-"}
-                    </td>
+                      <td data-label="Hours">
+                        {calculateHours(record.clock_in_at, record.clock_out_at)}
+                      </td>
 
-                    <td data-label="Status">
-                      <Badge variant={getStatusVariant(record.status)}>
-                        {formatStatusLabel(record.status)}
-                      </Badge>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Card>
+                      <td data-label="Happy Scores">
+                        In: {record.happy_score_in ?? "-"} / Out:{" "}
+                        {record.happy_score_out ?? "-"}
+                      </td>
+
+                      <td data-label="Status">
+                        <Badge variant={getStatusVariant(record.status)}>
+                          {formatStatusLabel(record.status)}
+                        </Badge>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+        </div>
       )}
 
       <Card>
@@ -877,9 +975,9 @@ function ParticipantsPage() {
                 <th>Name</th>
                 <th>Program</th>
                 <th>Age</th>
+                <th>Started</th>
                 <th>Zip Code</th>
                 <th>Status</th>
-                <th>Emergency Contact</th>
                 <th>Actions</th>
               </tr>
             </thead>
@@ -905,7 +1003,9 @@ function ParticipantsPage() {
 
                   <td>{participant.programs?.name || "Not assigned"}</td>
 
-                  <td>{participant.age ?? "-"}</td>
+                  <td>{calculateAge(participant.date_of_birth)}</td>
+
+                  <td>{formatDate(participant.start_date)}</td>
 
                   <td>{participant.zip_code || "-"}</td>
 
@@ -913,20 +1013,6 @@ function ParticipantsPage() {
                     <Badge variant={getStatusVariant(participant.status)}>
                       {formatStatusLabel(participant.status)}
                     </Badge>
-                  </td>
-
-                  <td>
-                    {participant.emergency_contact_name ? (
-                      <>
-                        <strong>{participant.emergency_contact_name}</strong>
-                        <br />
-                        <span className="muted">
-                          {participant.emergency_contact_phone || ""}
-                        </span>
-                      </>
-                    ) : (
-                      "-"
-                    )}
                   </td>
 
                   <td>
@@ -989,14 +1075,25 @@ function ParticipantsPage() {
 
                 <div className="participant-mobile-card__meta">
                   <span>{participant.programs?.name || "Not assigned"}</span>
-                  <span>Tap to view details</span>
+                  <span>Age: {calculateAge(participant.date_of_birth)}</span>
+                  <span>Started: {formatDate(participant.start_date)}</span>
                 </div>
               </summary>
 
               <div className="participant-mobile-card__body">
                 <div className="participant-mobile-detail">
+                  <span>Date of Birth</span>
+                  <strong>{formatDate(participant.date_of_birth)}</strong>
+                </div>
+
+                <div className="participant-mobile-detail">
                   <span>Age</span>
-                  <strong>{participant.age ?? "-"}</strong>
+                  <strong>{calculateAge(participant.date_of_birth)}</strong>
+                </div>
+
+                <div className="participant-mobile-detail">
+                  <span>Started</span>
+                  <strong>{formatDate(participant.start_date)}</strong>
                 </div>
 
                 <div className="participant-mobile-detail">

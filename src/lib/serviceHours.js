@@ -1,33 +1,392 @@
 import { supabase } from "./supabaseClient";
 
+function toLocalDateString(date = new Date()) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+
+  return `${year}-${month}-${day}`;
+}
+
 function buildDateTime(dateString, timeString) {
   if (!dateString || !timeString) return null;
 
   const [year, month, day] = dateString.split("-").map(Number);
-  const [hour, minute] = timeString.split(":").map(Number);
+  const [hour, minute] = String(timeString).split(":").map(Number);
 
   return new Date(year, month - 1, day, hour, minute, 0, 0);
 }
 
-function calculateOverlap(clockInAt, clockOutAt, blockStartAt, blockEndAt) {
-  const overlapStart = new Date(
-    Math.max(clockInAt.getTime(), blockStartAt.getTime())
-  );
+function buildDateTimeRange(dateString, startTimeString, endTimeString) {
+  const startAt = buildDateTime(dateString, startTimeString);
+  let endAt = buildDateTime(dateString, endTimeString);
 
-  const overlapEnd = new Date(
-    Math.min(clockOutAt.getTime(), blockEndAt.getTime())
-  );
+  if (startAt && endAt && endAt <= startAt) {
+    endAt = new Date(endAt.getTime() + 24 * 60 * 60 * 1000);
+  }
 
-  const diffMs = overlapEnd.getTime() - overlapStart.getTime();
+  return {
+    startAt,
+    endAt,
+  };
+}
 
-  if (diffMs <= 0) {
+function getOverlapRange(startA, endA, startB, endB) {
+  const startAt = new Date(Math.max(startA.getTime(), startB.getTime()));
+  const endAt = new Date(Math.min(endA.getTime(), endB.getTime()));
+
+  if (endAt <= startAt) {
     return null;
   }
 
   return {
-    startAt: overlapStart,
-    endAt: overlapEnd,
-    hours: Math.round((diffMs / 1000 / 60 / 60) * 100) / 100,
+    startAt,
+    endAt,
+  };
+}
+
+function roundHours(value) {
+  return Math.round(Number(value || 0) * 100) / 100;
+}
+
+function calculateHours(startAt, endAt) {
+  if (!startAt || !endAt) return 0;
+
+  const diffMs = endAt.getTime() - startAt.getTime();
+
+  if (diffMs <= 0) return 0;
+
+  return roundHours(diffMs / 1000 / 60 / 60);
+}
+
+async function getCurrentUserId() {
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  return user?.id || null;
+}
+
+async function loadAttendanceRecord(attendanceRecordId) {
+  const { data, error } = await supabase
+    .from("attendance_records")
+    .select(
+      `
+      id,
+      participant_id,
+      scheduled_shift_id,
+      clock_session_id,
+      attendance_date,
+      clock_in_at,
+      clock_out_at,
+      status,
+      scheduled_shifts (
+        id,
+        shift_date,
+        start_time,
+        end_time,
+        staff_member_id,
+        scheduled_service_blocks (
+          id,
+          start_time,
+          end_time,
+          service_category_id,
+          lesson_topic_id,
+          staff_member_id,
+          notes
+        )
+      )
+    `
+    )
+    .eq("id", attendanceRecordId)
+    .single();
+
+  return {
+    data,
+    error,
+  };
+}
+
+async function clearCalculatedServiceHours(attendanceRecordId) {
+  const { error } = await supabase
+    .from("attendance_service_hours")
+    .delete()
+    .eq("attendance_record_id", attendanceRecordId)
+    .not("scheduled_service_block_id", "is", null);
+
+  return {
+    success: !error,
+    error,
+  };
+}
+
+async function clearCalculatedUnassignedHours(attendanceRecordId) {
+  const { error } = await supabase
+    .from("unassigned_service_hours")
+    .delete()
+    .eq("attendance_record_id", attendanceRecordId)
+    .neq("status", "assigned");
+
+  return {
+    success: !error,
+    error,
+  };
+}
+
+async function insertServiceHourRows(rows) {
+  if (!rows.length) {
+    return {
+      success: true,
+      error: null,
+    };
+  }
+
+  const { error } = await supabase.from("attendance_service_hours").insert(rows);
+
+  return {
+    success: !error,
+    error,
+  };
+}
+
+async function insertUnassignedRows(rows) {
+  if (!rows.length) {
+    return {
+      success: true,
+      error: null,
+    };
+  }
+
+  const { error } = await supabase.from("unassigned_service_hours").insert(rows);
+
+  return {
+    success: !error,
+    error,
+  };
+}
+
+function buildServiceRowsForAttendance({
+  attendance,
+  approvedBy,
+  approvalStatus = "approved",
+  approvalSource = "system_scheduled_block",
+}) {
+  const rows = [];
+  const unassignedRows = [];
+
+  if (!attendance.clock_in_at || !attendance.clock_out_at) {
+    return {
+      serviceRows: rows,
+      unassignedRows,
+    };
+  }
+
+  const shift = attendance.scheduled_shifts;
+
+  if (!shift) {
+    const clockInAt = new Date(attendance.clock_in_at);
+    const clockOutAt = new Date(attendance.clock_out_at);
+    const hours = calculateHours(clockInAt, clockOutAt);
+
+    if (hours > 0) {
+      unassignedRows.push({
+        attendance_record_id: attendance.id,
+        participant_id: attendance.participant_id,
+        scheduled_shift_id: null,
+        clock_session_id: attendance.clock_session_id || null,
+        service_date: toLocalDateString(clockInAt),
+        start_at: clockInAt.toISOString(),
+        end_at: clockOutAt.toISOString(),
+        hours,
+        reason: "outside_service_blocks",
+        status: "pending",
+      });
+    }
+
+    return {
+      serviceRows: rows,
+      unassignedRows,
+    };
+  }
+
+  const clockInAt = new Date(attendance.clock_in_at);
+  const clockOutAt = new Date(attendance.clock_out_at);
+
+  if (Number.isNaN(clockInAt.getTime()) || Number.isNaN(clockOutAt.getTime())) {
+    return {
+      serviceRows: rows,
+      unassignedRows,
+    };
+  }
+
+  if (clockOutAt <= clockInAt) {
+    return {
+      serviceRows: rows,
+      unassignedRows,
+    };
+  }
+
+  const shiftRange = buildDateTimeRange(
+    shift.shift_date,
+    shift.start_time,
+    shift.end_time
+  );
+
+  const serviceBlocks = [...(shift.scheduled_service_blocks || [])]
+    .map((block) => {
+      const range = buildDateTimeRange(
+        shift.shift_date,
+        block.start_time,
+        block.end_time
+      );
+
+      if (!range.startAt || !range.endAt) return null;
+
+      return {
+        ...block,
+        startAt: range.startAt,
+        endAt: range.endAt,
+      };
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.startAt.getTime() - b.startAt.getTime());
+
+  const coveredSegments = [];
+
+  serviceBlocks.forEach((block) => {
+    const overlap = getOverlapRange(
+      clockInAt,
+      clockOutAt,
+      block.startAt,
+      block.endAt
+    );
+
+    if (!overlap) return;
+
+    const hours = calculateHours(overlap.startAt, overlap.endAt);
+
+    if (hours <= 0) return;
+
+    coveredSegments.push({
+      startAt: overlap.startAt,
+      endAt: overlap.endAt,
+    });
+
+    rows.push({
+      attendance_record_id: attendance.id,
+      scheduled_service_block_id: block.id,
+      service_category_id: block.service_category_id,
+      lesson_topic_id: block.lesson_topic_id || null,
+      staff_member_id: block.staff_member_id || shift.staff_member_id || null,
+      service_date: toLocalDateString(overlap.startAt),
+      start_at: overlap.startAt.toISOString(),
+      end_at: overlap.endAt.toISOString(),
+      hours,
+      notes: block.notes || null,
+      clock_session_id: attendance.clock_session_id || null,
+      approval_status: approvalStatus,
+      approval_source: approvalSource,
+      approved_at:
+        approvalStatus === "approved" ? new Date().toISOString() : null,
+      approved_by: approvalStatus === "approved" ? approvedBy : null,
+    });
+  });
+
+  const sortedSegments = coveredSegments.sort(
+    (a, b) => a.startAt.getTime() - b.startAt.getTime()
+  );
+
+  let cursor = clockInAt;
+
+  sortedSegments.forEach((segment) => {
+    if (segment.startAt > cursor) {
+      const hours = calculateHours(cursor, segment.startAt);
+
+      if (hours > 0) {
+        unassignedRows.push({
+          attendance_record_id: attendance.id,
+          participant_id: attendance.participant_id,
+          scheduled_shift_id: attendance.scheduled_shift_id,
+          clock_session_id: attendance.clock_session_id || null,
+          service_date: toLocalDateString(cursor),
+          start_at: cursor.toISOString(),
+          end_at: segment.startAt.toISOString(),
+          hours,
+          reason: "outside_service_blocks",
+          status: "pending",
+        });
+      }
+    }
+
+    if (segment.endAt > cursor) {
+      cursor = segment.endAt;
+    }
+  });
+
+  if (cursor < clockOutAt) {
+    const hours = calculateHours(cursor, clockOutAt);
+
+    if (hours > 0) {
+      unassignedRows.push({
+        attendance_record_id: attendance.id,
+        participant_id: attendance.participant_id,
+        scheduled_shift_id: attendance.scheduled_shift_id,
+        clock_session_id: attendance.clock_session_id || null,
+        service_date: toLocalDateString(cursor),
+        start_at: cursor.toISOString(),
+        end_at: clockOutAt.toISOString(),
+        hours,
+        reason: "outside_service_blocks",
+        status: "pending",
+      });
+    }
+  }
+
+  if (shiftRange.startAt && clockInAt < shiftRange.startAt) {
+    const beforeShiftOverlap = getOverlapRange(
+      clockInAt,
+      clockOutAt,
+      clockInAt,
+      shiftRange.startAt
+    );
+
+    if (beforeShiftOverlap) {
+      const existingIndex = unassignedRows.findIndex(
+        (row) =>
+          row.start_at === beforeShiftOverlap.startAt.toISOString() &&
+          row.end_at === beforeShiftOverlap.endAt.toISOString()
+      );
+
+      if (existingIndex >= 0) {
+        unassignedRows[existingIndex].reason = "before_shift";
+      }
+    }
+  }
+
+  if (shiftRange.endAt && clockOutAt > shiftRange.endAt) {
+    const afterShiftOverlap = getOverlapRange(
+      clockInAt,
+      clockOutAt,
+      shiftRange.endAt,
+      clockOutAt
+    );
+
+    if (afterShiftOverlap) {
+      const existingIndex = unassignedRows.findIndex(
+        (row) =>
+          row.start_at === afterShiftOverlap.startAt.toISOString() &&
+          row.end_at === afterShiftOverlap.endAt.toISOString()
+      );
+
+      if (existingIndex >= 0) {
+        unassignedRows[existingIndex].reason = "after_shift";
+      }
+    }
+  }
+
+  return {
+    serviceRows: rows,
+    unassignedRows,
   };
 }
 
@@ -35,246 +394,93 @@ export async function recalculateAttendanceServiceHours(attendanceRecordId) {
   if (!attendanceRecordId) {
     return {
       success: false,
-      insertedCount: 0,
       error: new Error("Missing attendance record id."),
     };
   }
 
-  const { data: record, error: recordError } = await supabase
-    .from("attendance_records")
-    .select(
-      `
-      id,
-      scheduled_shift_id,
-      attendance_date,
-      clock_in_at,
-      clock_out_at,
-      status,
-      scheduled_shifts (
-        id,
-        shift_date
-      )
-    `
-    )
-    .eq("id", attendanceRecordId)
-    .single();
+  const { data: attendance, error: loadError } = await loadAttendanceRecord(
+    attendanceRecordId
+  );
 
-  if (recordError) {
-    console.error("Error loading attendance record:", {
-      message: recordError.message,
-      details: recordError.details,
-      hint: recordError.hint,
-      code: recordError.code,
-    });
-
+  if (loadError) {
     return {
       success: false,
-      insertedCount: 0,
-      error: recordError,
+      error: loadError,
     };
   }
 
-  const { error: deleteError } = await supabase
-    .from("attendance_service_hours")
-    .delete()
-    .eq("attendance_record_id", attendanceRecordId);
+  const clearServiceResult = await clearCalculatedServiceHours(attendanceRecordId);
 
-  if (deleteError) {
-    console.error("Error clearing service hours:", {
-      message: deleteError.message,
-      details: deleteError.details,
-      hint: deleteError.hint,
-      code: deleteError.code,
-    });
-
-    return {
-      success: false,
-      insertedCount: 0,
-      error: deleteError,
-    };
+  if (!clearServiceResult.success) {
+    return clearServiceResult;
   }
 
-  const shouldSkip =
-    !record.scheduled_shift_id ||
-    !record.clock_in_at ||
-    !record.clock_out_at ||
-    record.status === "absent" ||
-    record.status === "excused" ||
-    record.status === "cancelled";
+  const clearUnassignedResult =
+    await clearCalculatedUnassignedHours(attendanceRecordId);
 
-  if (shouldSkip) {
-    return {
-      success: true,
-      insertedCount: 0,
-      error: null,
-    };
+  if (!clearUnassignedResult.success) {
+    return clearUnassignedResult;
   }
 
-  const { data: serviceBlocks, error: blocksError } = await supabase
-    .from("scheduled_service_blocks")
-    .select(
-      `
-      id,
-      service_category_id,
-      lesson_topic_id,
-      staff_member_id,
-      start_time,
-      end_time,
-      notes
-    `
-    )
-    .eq("scheduled_shift_id", record.scheduled_shift_id)
-    .order("start_time", { ascending: true });
+  const approvedBy = await getCurrentUserId();
 
-  if (blocksError) {
-    console.error("Error loading service blocks:", {
-      message: blocksError.message,
-      details: blocksError.details,
-      hint: blocksError.hint,
-      code: blocksError.code,
-    });
+  const { serviceRows, unassignedRows } = buildServiceRowsForAttendance({
+    attendance,
+    approvedBy,
+    approvalStatus: "approved",
+    approvalSource: attendance.manually_adjusted
+      ? "staff_manual_correction"
+      : "system_scheduled_block",
+  });
 
-    return {
-      success: false,
-      insertedCount: 0,
-      error: blocksError,
-    };
+  const serviceInsertResult = await insertServiceHourRows(serviceRows);
+
+  if (!serviceInsertResult.success) {
+    return serviceInsertResult;
   }
 
-  const clockInAt = new Date(record.clock_in_at);
-  const clockOutAt = new Date(record.clock_out_at);
+  const unassignedInsertResult = await insertUnassignedRows(unassignedRows);
 
-  if (
-    Number.isNaN(clockInAt.getTime()) ||
-    Number.isNaN(clockOutAt.getTime()) ||
-    clockOutAt <= clockInAt
-  ) {
-    return {
-      success: true,
-      insertedCount: 0,
-      error: null,
-    };
-  }
-
-  const serviceDate =
-    record.scheduled_shifts?.shift_date || record.attendance_date;
-
-  const rows = (serviceBlocks || [])
-    .map((block) => {
-      const blockStartAt = buildDateTime(serviceDate, block.start_time);
-      const blockEndAt = buildDateTime(serviceDate, block.end_time);
-
-      if (!blockStartAt || !blockEndAt) return null;
-
-      const overlap = calculateOverlap(
-        clockInAt,
-        clockOutAt,
-        blockStartAt,
-        blockEndAt
-      );
-
-      if (!overlap || overlap.hours <= 0) return null;
-
-      return {
-        attendance_record_id: record.id,
-        scheduled_service_block_id: block.id,
-        service_category_id: block.service_category_id,
-        lesson_topic_id: block.lesson_topic_id || null,
-        staff_member_id: block.staff_member_id || null,
-        service_date: serviceDate,
-        start_at: overlap.startAt.toISOString(),
-        end_at: overlap.endAt.toISOString(),
-        hours: overlap.hours,
-        notes: block.notes || null,
-      };
-    })
-    .filter(Boolean);
-
-  if (rows.length === 0) {
-    return {
-      success: true,
-      insertedCount: 0,
-      error: null,
-    };
-  }
-
-  const { error: insertError } = await supabase
-    .from("attendance_service_hours")
-    .insert(rows);
-
-  if (insertError) {
-    console.error("Error inserting recalculated service hours:", {
-      message: insertError.message,
-      details: insertError.details,
-      hint: insertError.hint,
-      code: insertError.code,
-    });
-
-    return {
-      success: false,
-      insertedCount: 0,
-      error: insertError,
-    };
+  if (!unassignedInsertResult.success) {
+    return unassignedInsertResult;
   }
 
   return {
     success: true,
-    insertedCount: rows.length,
     error: null,
   };
 }
 
-export async function recalculateServiceHoursForSchedule(scheduleId) {
-  if (!scheduleId) {
+export async function recalculateServiceHoursForSchedule(scheduledShiftId) {
+  if (!scheduledShiftId) {
     return {
       success: false,
-      processedCount: 0,
-      error: new Error("Missing schedule id."),
+      error: new Error("Missing scheduled shift id."),
     };
   }
 
-  const { data: records, error: recordsError } = await supabase
+  const { data: attendanceRecords, error } = await supabase
     .from("attendance_records")
     .select("id")
-    .eq("scheduled_shift_id", scheduleId)
-    .not("clock_in_at", "is", null)
-    .not("clock_out_at", "is", null)
-    .in("status", ["present", "late", "make_up"]);
+    .eq("scheduled_shift_id", scheduledShiftId);
 
-  if (recordsError) {
-    console.error("Error loading schedule attendance records:", {
-      message: recordsError.message,
-      details: recordsError.details,
-      hint: recordsError.hint,
-      code: recordsError.code,
-    });
-
+  if (error) {
     return {
       success: false,
-      processedCount: 0,
-      error: recordsError,
+      error,
     };
   }
 
-  let processedCount = 0;
-
-  for (const record of records || []) {
+  for (const record of attendanceRecords || []) {
     const result = await recalculateAttendanceServiceHours(record.id);
 
     if (!result.success) {
-      return {
-        success: false,
-        processedCount,
-        error: result.error,
-      };
+      return result;
     }
-
-    processedCount += 1;
   }
 
   return {
     success: true,
-    processedCount,
     error: null,
   };
 }

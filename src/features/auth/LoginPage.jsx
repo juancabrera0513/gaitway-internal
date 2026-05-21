@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Navigate, useLocation } from "react-router-dom";
+import { Link, Navigate, useLocation } from "react-router-dom";
 import { supabase } from "../../lib/supabaseClient";
 import { useAuth } from "../../context/AuthContext";
 import Button from "../../components/ui/Button";
@@ -55,8 +55,9 @@ function LoginPage() {
     <div className="auth-page">
       <Card className="auth-card">
         <div className="auth-brand">
-          <div className="auth-logo">G</div>
-          <div>
+<div className="auth-logo auth-logo--image">
+  <img src="/gaitway-logo.png" alt="GaitWay logo" />
+</div>          <div>
             <p className="eyebrow">GaitWay Internal</p>
             <h1>Sign in</h1>
           </div>
@@ -86,6 +87,10 @@ function LoginPage() {
             onChange={(event) => setPassword(event.target.value)}
             required
           />
+
+          <div className="auth-form-row">
+            <Link to="/forgot-password">Forgot your password?</Link>
+          </div>
 
           <Button type="submit" disabled={submitting}>
             {submitting ? "Signing in..." : "Sign in"}

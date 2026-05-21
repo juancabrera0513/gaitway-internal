@@ -1,13 +1,18 @@
-import { NavLink } from "react-router-dom";
+import { NavLink, useNavigate } from "react-router-dom";
 import {
-  LayoutDashboard,
-  Users,
-  Clock,
+  AlertTriangle,
   CalendarDays,
   ClipboardCheck,
+  Clock,
   FileSpreadsheet,
+  LayoutDashboard,
+  LogOut,
+  MonitorSmartphone,
   Settings,
+  TimerReset,
+  Users,
 } from "lucide-react";
+import { supabase } from "../../lib/supabaseClient";
 
 const navItems = [
   {
@@ -26,6 +31,16 @@ const navItems = [
     icon: Clock,
   },
   {
+    label: "Kiosk",
+    to: "/kiosk",
+    icon: MonitorSmartphone,
+  },
+  {
+    label: "Open Sessions",
+    to: "/open-clock-sessions",
+    icon: TimerReset,
+  },
+  {
     label: "Schedules",
     to: "/schedules",
     icon: CalendarDays,
@@ -34,6 +49,11 @@ const navItems = [
     label: "Attendance",
     to: "/attendance",
     icon: ClipboardCheck,
+  },
+  {
+    label: "Unassigned Hours",
+    to: "/unassigned-hours",
+    icon: AlertTriangle,
   },
   {
     label: "Reports",
@@ -48,6 +68,24 @@ const navItems = [
 ];
 
 function Sidebar({ isOpen = false, onNavigate }) {
+  const navigate = useNavigate();
+
+  async function handleSignOut() {
+    const { error } = await supabase.auth.signOut();
+
+    if (error) {
+      console.error("Sign out error:", error);
+      alert("Unable to sign out. Please try again.");
+      return;
+    }
+
+    if (typeof onNavigate === "function") {
+      onNavigate();
+    }
+
+    navigate("/login", { replace: true });
+  }
+
   return (
     <aside className={isOpen ? "sidebar sidebar--open" : "sidebar"}>
       <div className="sidebar__brand">
@@ -81,6 +119,15 @@ function Sidebar({ isOpen = false, onNavigate }) {
             </NavLink>
           );
         })}
+
+        <button
+          type="button"
+          className="sidebar__link sidebar__link--logout"
+          onClick={handleSignOut}
+        >
+          <LogOut size={18} />
+          <span>Sign Out</span>
+        </button>
       </nav>
     </aside>
   );
