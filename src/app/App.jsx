@@ -26,9 +26,11 @@ function App() {
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />
       <Route path="/reset-password" element={<ResetPasswordPage />} />
 
-      <Route element={<ProtectedRoute />}>
+      <Route element={<ProtectedRoute access="kiosk" />}>
         <Route path="/kiosk" element={<KioskPage />} />
+      </Route>
 
+      <Route element={<ProtectedRoute access="internal" />}>
         <Route path="/" element={<AppLayout />}>
           <Route index element={<Navigate to="/dashboard" replace />} />
 

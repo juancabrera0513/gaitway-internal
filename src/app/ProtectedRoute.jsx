@@ -1,8 +1,16 @@
 import { Navigate, Outlet, useLocation } from "react-router-dom";
-import { useAuth } from "../context/AuthContext";
+import Button from "../components/ui/Button";
+import { useAuth } from "../context/useAuth";
 
-function ProtectedRoute() {
-  const { loading, isAuthenticated, profile } = useAuth();
+function ProtectedRoute({ access = "internal" }) {
+  const {
+    loading,
+    isAuthenticated,
+    profile,
+    canAccessInternal,
+    canAccessKiosk,
+    isKioskUser,
+  } = useAuth();
   const location = useLocation();
 
   if (loading) {
@@ -33,7 +41,41 @@ function ProtectedRoute() {
     );
   }
 
+  if (access === "kiosk") {
+    if (!canAccessKiosk) {
+      return <AccessDenied />;
+    }
+
+    return <Outlet />;
+  }
+
+  if (!canAccessInternal) {
+    if (isKioskUser) {
+      return <Navigate to="/kiosk" replace />;
+    }
+
+    return <AccessDenied />;
+  }
+
   return <Outlet />;
+}
+
+function AccessDenied() {
+  const { signOut } = useAuth();
+
+  return (
+    <div className="loading-screen">
+      <div className="loading-card">
+        <h1>Access restricted</h1>
+        <p className="muted">
+          This account does not have permission to access this area.
+        </p>
+        <Button type="button" onClick={signOut}>
+          Sign out
+        </Button>
+      </div>
+    </div>
+  );
 }
 
 export default ProtectedRoute;

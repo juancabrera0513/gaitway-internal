@@ -1,7 +1,11 @@
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { supabase } from "../lib/supabaseClient";
-
-const AuthContext = createContext(null);
+import {
+  isAllowedKioskEmail,
+  isInternalRole,
+  normalizeEmail,
+} from "../config/accessControl";
+import { AuthContext } from "./authContextValue";
 
 export function AuthProvider({ children }) {
   const [session, setSession] = useState(null);
@@ -98,29 +102,33 @@ export function AuthProvider({ children }) {
   }
 
   const value = useMemo(
-    () => ({
-      session,
-      user: session?.user ?? null,
-      profile,
-      loading,
-      isAuthenticated: Boolean(session?.user),
-      isAdmin: profile?.role === "admin",
-      isStaff: profile?.role === "staff" || profile?.role === "admin",
-      signOut,
-      refreshProfile: () => loadProfile(session?.user?.id),
-    }),
+    () => {
+      const user = session?.user ?? null;
+      const userEmail = normalizeEmail(user?.email);
+      const isAuthenticated = Boolean(user);
+      const isAdmin = profile?.role === "admin";
+      const isStaff = isInternalRole(profile?.role);
+      const isKioskUser = isAllowedKioskEmail(userEmail);
+
+      return {
+        session,
+        user,
+        userEmail,
+        profile,
+        loading,
+        isAuthenticated,
+        isAdmin,
+        isStaff,
+        isKioskUser,
+        canAccessInternal: isAuthenticated && isStaff,
+        canAccessKiosk: isAuthenticated && (isStaff || isKioskUser),
+        signOut,
+        refreshProfile: () => loadProfile(user?.id),
+      };
+    },
     [session, profile, loading]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
-export function useAuth() {
-  const context = useContext(AuthContext);
-
-  if (!context) {
-    throw new Error("useAuth must be used inside AuthProvider");
-  }
-
-  return context;
-}

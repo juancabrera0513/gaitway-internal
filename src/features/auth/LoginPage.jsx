@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
 import { Link, Navigate, useLocation } from "react-router-dom";
 import { supabase } from "../../lib/supabaseClient";
-import { useAuth } from "../../context/AuthContext";
+import { useAuth } from "../../context/useAuth";
 import Button from "../../components/ui/Button";
 import Input from "../../components/ui/Input";
 import Card from "../../components/ui/Card";
 
 function LoginPage() {
-  const { isAuthenticated, loading } = useAuth();
+  const { isAuthenticated, loading, canAccessInternal, canAccessKiosk } =
+    useAuth();
   const location = useLocation();
 
   const from = location.state?.from?.pathname || "/dashboard";
@@ -48,6 +49,14 @@ function LoginPage() {
   }
 
   if (!loading && isAuthenticated) {
+    if (canAccessInternal) {
+      return <Navigate to={from} replace />;
+    }
+
+    if (canAccessKiosk) {
+      return <Navigate to="/kiosk" replace />;
+    }
+
     return <Navigate to="/dashboard" replace />;
   }
 
