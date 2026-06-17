@@ -331,8 +331,7 @@ async function createOrUpdateUnscheduledAttendance({ session }) {
     arrival_delta_minutes: null,
     grace_period_minutes: LATE_GRACE_PERIOD_MINUTES,
     manually_adjusted: true,
-    adjustment_reason:
-      session.notes || "Staff reviewed this clock session as unassigned time.",
+    adjustment_reason: session.notes || null,
   };
 
   const { data: existingRecord, error: existingError } = await supabase
@@ -477,7 +476,7 @@ async function createOrUpdateAttendanceForSchedule({
     manually_adjusted: approvalSource === "staff_manual_correction",
     adjustment_reason:
       approvalSource === "staff_manual_correction"
-        ? session.notes || "Staff manually closed/corrected this session."
+        ? session.notes || null
         : null,
   };
 
@@ -798,7 +797,7 @@ export async function resolveReviewedClockSession({
       .update({
         status: "closed",
         close_reason: "voided",
-        notes: reviewedNotes || "Session voided by staff review.",
+        notes: reviewedNotes,
         closed_by: user?.id || null,
       })
       .eq("id", sessionId)
@@ -825,9 +824,7 @@ export async function resolveReviewedClockSession({
       .update({
         status: "closed",
         close_reason: "reviewed_as_unassigned",
-        notes:
-          reviewedNotes ||
-          "Staff reviewed this session and sent the time to Unassigned Hours.",
+        notes: reviewedNotes,
         closed_by: user?.id || null,
       })
       .eq("id", sessionId)
@@ -924,9 +921,7 @@ export async function resolveReviewedClockSession({
     .update({
       status: "closed",
       close_reason: "reviewed_selected_schedules",
-      notes:
-        reviewedNotes ||
-        "Staff reviewed this session and selected the schedules to process.",
+      notes: reviewedNotes,
       closed_by: user?.id || null,
     })
     .eq("id", sessionId)
@@ -964,9 +959,7 @@ export async function resolveReviewedClockSession({
         .update({
           status: "needs_review",
           close_reason: "review_processing_failed",
-          notes:
-            reviewedNotes ||
-            "Staff review was saved, but attendance records could not be fully processed.",
+          notes: reviewedNotes,
         })
         .eq("id", sessionId);
 
@@ -1106,9 +1099,7 @@ export async function closeClockSession({
         happy_score_out: Number(happyScoreOut),
         status: "needs_review",
         close_reason: "schedule_conflict",
-        notes:
-          notes ||
-          "Session could not be processed automatically because overlapping schedules were found.",
+        notes: notes.trim() || null,
         closed_by: user?.id || null,
       })
       .eq("id", sessionId)
@@ -1185,9 +1176,7 @@ export async function closeClockSession({
         .update({
           status: "needs_review",
           close_reason: "processing_failed",
-          notes:
-            notes ||
-            "Session was closed, but attendance records could not be fully processed.",
+          notes: notes.trim() || null,
         })
         .eq("id", sessionId);
 

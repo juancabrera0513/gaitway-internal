@@ -264,7 +264,7 @@ function UnassignedHoursPage() {
         start_at: updatedRow.start_at,
         end_at: updatedRow.end_at,
         hours: updatedRow.hours,
-        notes: updatedRow.notes || "Assigned from Unassigned Hours review.",
+        notes: updatedRow.notes || null,
         unassigned_service_hour_id: updatedRow.id,
         clock_session_id:
           updatedRow.clock_session_id || selectedRow.clock_session_id || null,

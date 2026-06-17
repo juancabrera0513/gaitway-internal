@@ -2511,6 +2511,14 @@ th {
   gap: 14px;
 }
 
+.kiosk-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
 .kiosk-logo {
   width: 58px;
   height: 58px;
@@ -3620,6 +3628,14 @@ th {
   .kiosk-header .btn {
     width: 100%;
     justify-content: center;
+  }
+
+  .kiosk-header-actions {
+    width: 100%;
+  }
+
+  .kiosk-header-actions .btn {
+    flex: 1 1 160px;
   }
 
   .kiosk-brand {

@@ -7,6 +7,7 @@ import {
   Eye,
   Plus,
   RefreshCcw,
+  RotateCcw,
   Search,
 } from "lucide-react";
 import { supabase } from "../../lib/supabaseClient";
@@ -415,6 +416,27 @@ function ParticipantsPage() {
 
     if (selectedParticipant?.id === participant.id) {
       closeDetails();
+    }
+
+    await loadData();
+  }
+
+  async function reactivateParticipant(participant) {
+    const confirmed = window.confirm(
+      `Reactivate ${participant.first_name} ${participant.last_name}?`
+    );
+
+    if (!confirmed) return;
+
+    const { error } = await supabase
+      .from("participants")
+      .update({ status: "active" })
+      .eq("id", participant.id);
+
+    if (error) {
+      console.error("Error reactivating participant:", error);
+      alert(error.message);
+      return;
     }
 
     await loadData();
@@ -1033,7 +1055,15 @@ function ParticipantsPage() {
                         Edit
                       </Button>
 
-                      {participant.status !== "archived" && (
+                      {participant.status === "archived" ? (
+                        <Button
+                          variant="ghost"
+                          onClick={() => reactivateParticipant(participant)}
+                        >
+                          <RotateCcw size={16} />
+                          Reactivate
+                        </Button>
+                      ) : (
                         <Button
                           variant="ghost"
                           onClick={() => archiveParticipant(participant)}
@@ -1131,7 +1161,15 @@ function ParticipantsPage() {
                     Edit
                   </Button>
 
-                  {participant.status !== "archived" && (
+                  {participant.status === "archived" ? (
+                    <Button
+                      variant="ghost"
+                      onClick={() => reactivateParticipant(participant)}
+                    >
+                      <RotateCcw size={16} />
+                      Reactivate
+                    </Button>
+                  ) : (
                     <Button
                       variant="ghost"
                       onClick={() => archiveParticipant(participant)}

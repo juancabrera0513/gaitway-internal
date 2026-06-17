@@ -410,12 +410,20 @@ function ReportsPage() {
 
       const matchesEnd = !grantEndDate || row.date_of_lesson <= grantEndDate;
 
+      const matchesProgram = !programFilter || row.program_id === programFilter;
+
       const matchesCategory =
         !categoryFilter || row.service_category_id === categoryFilter;
 
-      return matchesStart && matchesEnd && matchesCategory;
+      return matchesStart && matchesEnd && matchesProgram && matchesCategory;
     });
-  }, [normalizedGrantRows, grantStartDate, grantEndDate, categoryFilter]);
+  }, [
+    normalizedGrantRows,
+    grantStartDate,
+    grantEndDate,
+    programFilter,
+    categoryFilter,
+  ]);
 
   const grantRowsByProgram = useMemo(() => {
     return groupRowsByProgram(filteredGrantRows);
@@ -878,7 +886,7 @@ function ReportsPage() {
       start_date: grantStartDate || null,
       end_date: grantEndDate || null,
       filters: {
-        program_id: "all_programs",
+        program_id: programFilter || "all_programs",
         service_category_id: categoryFilter || null,
         row_count: grantExportRows.length,
         approved_only: true,
@@ -1954,7 +1962,7 @@ function ReportsPage() {
                 <p className="eyebrow">Grant Export</p>
                 <h3>Grant Template</h3>
                 <p className="muted">
-                  Downloads one Excel file with one sheet per program.
+                  Downloads one Excel file for the selected filters.
                 </p>
               </div>
 
@@ -1983,7 +1991,7 @@ function ReportsPage() {
 
               <Select
                 id="grant-program"
-                label="Preview Program"
+                label="Program"
                 value={programFilter}
                 onChange={(event) => setProgramFilter(event.target.value)}
               >
@@ -2011,7 +2019,7 @@ function ReportsPage() {
             </div>
 
             <p className="muted">
-              Program only changes the preview. The download includes every program that matches the date and category filters.
+              Choose a program to preview and download that program only, or leave it set to all programs.
             </p>
           </Card>
 

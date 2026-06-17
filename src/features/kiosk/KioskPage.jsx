@@ -16,6 +16,7 @@ import Button from "../../components/ui/Button";
 import Input from "../../components/ui/Input";
 import Select from "../../components/ui/Select";
 import Badge from "../../components/ui/Badge";
+import { useAuth } from "../../context/useAuth";
 
 const emptyPopup = {
   open: false,
@@ -28,6 +29,8 @@ const emptyPopup = {
 };
 
 function KioskPage() {
+  const { signOut } = useAuth();
+
   const [participants, setParticipants] = useState([]);
   const [openSessions, setOpenSessions] = useState([]);
   const [scheduleMatches, setScheduleMatches] = useState([]);
@@ -596,10 +599,17 @@ function KioskPage() {
           </div>
         </div>
 
-        <Button variant="secondary" onClick={loadData} disabled={loading}>
-          <RefreshCcw size={17} />
-          {loading ? "Refreshing..." : "Refresh"}
-        </Button>
+        <div className="kiosk-header-actions">
+          <Button variant="secondary" onClick={loadData} disabled={loading}>
+            <RefreshCcw size={17} />
+            {loading ? "Refreshing..." : "Refresh"}
+          </Button>
+
+          <Button variant="ghost" onClick={signOut}>
+            <LogOut size={17} />
+            Sign out
+          </Button>
+        </div>
       </header>
 
       <main className="kiosk-main">

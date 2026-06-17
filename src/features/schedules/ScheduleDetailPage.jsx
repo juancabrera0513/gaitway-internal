@@ -30,7 +30,7 @@ const emptyCopyForm = {
   copyParticipants: true,
   copyServiceBlocks: true,
   copyBlockStaffAssignments: true,
-  copyLocationAndNotes: true,
+  copyLocation: true,
 };
 
 const emptyServiceBlockForm = {
@@ -720,8 +720,8 @@ function ScheduleDetailPage() {
         end_time: schedule.end_time,
         program_id: schedule.programs?.id || null,
         staff_member_id: schedule.staff_members?.id || null,
-        location: copyForm.copyLocationAndNotes ? schedule.location || null : null,
-        notes: copyForm.copyLocationAndNotes ? schedule.notes || null : null,
+        location: copyForm.copyLocation ? schedule.location || null : null,
+        notes: null,
         main_service_category_id: null,
         lesson_topic_id: null,
         is_cancelled: false,
@@ -771,7 +771,7 @@ function ScheduleDetailPage() {
             : schedule.staff_members?.id || null,
           start_time: block.start_time,
           end_time: block.end_time,
-          notes: block.notes || null,
+          notes: null,
         })) || [];
 
       if (serviceBlockRows.length > 0) {
@@ -1238,12 +1238,12 @@ function ScheduleDetailPage() {
                 <label className="checkbox-row">
                   <input
                     type="checkbox"
-                    checked={copyForm.copyLocationAndNotes}
+                    checked={copyForm.copyLocation}
                     onChange={(event) =>
-                      updateCopyField("copyLocationAndNotes", event.target.checked)
+                      updateCopyField("copyLocation", event.target.checked)
                     }
                   />
-                  <span>Copy location and notes</span>
+                  <span>Copy location</span>
                 </label>
               </div>
 
