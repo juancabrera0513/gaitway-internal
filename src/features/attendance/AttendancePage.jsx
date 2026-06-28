@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Edit, RefreshCcw, Search } from "lucide-react";
+import { Edit, Plus, RefreshCcw, Search } from "lucide-react";
 import { supabase } from "../../lib/supabaseClient";
 import { autoMarkAbsencesForEndedShifts } from "../../lib/attendanceAutomation";
 import { recalculateAttendanceServiceHours } from "../../lib/serviceHours";
@@ -10,6 +10,7 @@ import Select from "../../components/ui/Select";
 import Badge from "../../components/ui/Badge";
 
 const statusOptions = ["present", "late", "absent", "make_up"];
+const LATE_GRACE_PERIOD_MINUTES = 15;
 
 const emptyEditForm = {
   clock_in_at: "",
@@ -20,9 +21,22 @@ const emptyEditForm = {
   adjustment_reason: "",
 };
 
+const emptyManualForm = {
+  participant_id: "",
+  scheduled_shift_id: "",
+  attendance_date: "",
+  clock_in_at: "",
+  clock_out_at: "",
+  happy_score_in: "",
+  happy_score_out: "",
+  status: "present",
+  adjustment_reason: "",
+};
+
 function AttendancePage() {
   const [records, setRecords] = useState([]);
   const [participants, setParticipants] = useState([]);
+  const [scheduleAssignments, setScheduleAssignments] = useState([]);
 
   const [search, setSearch] = useState("");
   const [participantFilter, setParticipantFilter] = useState("");
@@ -32,23 +46,12 @@ function AttendancePage() {
 
   const [editingRecord, setEditingRecord] = useState(null);
   const [editForm, setEditForm] = useState(emptyEditForm);
+  const [showManualForm, setShowManualForm] = useState(false);
+  const [manualForm, setManualForm] = useState(emptyManualForm);
   const [saving, setSaving] = useState(false);
 
   const editFormRef = useRef(null);
-
-  useEffect(() => {
-    document.title = "Attendance | GaitWay Internal";
-    initAttendancePage();
-  }, []);
-
-  useEffect(() => {
-    if (editingRecord && editFormRef.current) {
-      editFormRef.current.scrollIntoView({
-        behavior: "smooth",
-        block: "start",
-      });
-    }
-  }, [editingRecord]);
+  const manualFormRef = useRef(null);
 
   async function initAttendancePage() {
     setLoading(true);
@@ -58,7 +61,7 @@ function AttendancePage() {
   }
 
   async function loadData() {
-    const [recordsResult, participantsResult] = await Promise.all([
+    const [recordsResult, participantsResult, schedulesResult] = await Promise.all([
       supabase
         .from("attendance_records")
         .select(
@@ -112,6 +115,27 @@ function AttendancePage() {
         .select("id, participant_code, first_name, last_name")
         .eq("status", "active")
         .order("participant_code", { ascending: true }),
+
+      supabase
+        .from("scheduled_shift_participants")
+        .select(
+          `
+          id,
+          participant_id,
+          scheduled_shift_id,
+          status,
+          scheduled_shifts!inner (
+            id,
+            title,
+            shift_date,
+            start_time,
+            end_time,
+            is_cancelled
+          )
+        `
+        )
+        .eq("scheduled_shifts.is_cancelled", false)
+        .order("scheduled_shift_id", { ascending: false }),
     ]);
 
     if (recordsResult.error) {
@@ -127,6 +151,13 @@ function AttendancePage() {
     } else {
       setParticipants(participantsResult.data || []);
     }
+
+    if (schedulesResult.error) {
+      console.error("Error loading schedule assignments:", schedulesResult.error);
+      alert(schedulesResult.error.message);
+    } else {
+      setScheduleAssignments(schedulesResult.data || []);
+    }
   }
 
   async function refreshAttendance() {
@@ -135,6 +166,28 @@ function AttendancePage() {
     await loadData();
     setLoading(false);
   }
+
+  useEffect(() => {
+    document.title = "Attendance | GaitWay Internal";
+
+    const timeoutId = window.setTimeout(() => {
+      initAttendancePage();
+    }, 0);
+
+    return () => window.clearTimeout(timeoutId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const activeFormRef = editingRecord ? editFormRef : manualFormRef;
+
+    if ((editingRecord || showManualForm) && activeFormRef.current) {
+      activeFormRef.current.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    }
+  }, [editingRecord, showManualForm]);
 
   const filteredRecords = useMemo(() => {
     const searchValue = search.trim().toLowerCase();
@@ -167,6 +220,42 @@ function AttendancePage() {
       );
     });
   }, [records, search, participantFilter, statusFilter, dateFilter]);
+
+  const manualScheduleOptions = useMemo(() => {
+    return scheduleAssignments
+      .filter((assignment) => {
+        const shift = assignment.scheduled_shifts;
+
+        if (!shift) return false;
+
+        const matchesParticipant =
+          !manualForm.participant_id ||
+          assignment.participant_id === manualForm.participant_id;
+
+        const matchesDate =
+          !manualForm.attendance_date ||
+          shift.shift_date === manualForm.attendance_date;
+
+        return matchesParticipant && matchesDate;
+      })
+      .sort((a, b) => {
+        const shiftA = a.scheduled_shifts;
+        const shiftB = b.scheduled_shifts;
+
+        return `${shiftB.shift_date} ${shiftB.start_time}`.localeCompare(
+          `${shiftA.shift_date} ${shiftA.start_time}`
+        );
+      });
+  }, [scheduleAssignments, manualForm.participant_id, manualForm.attendance_date]);
+
+  const selectedManualSchedule = useMemo(() => {
+    if (!manualForm.scheduled_shift_id) return null;
+
+    return scheduleAssignments.find(
+      (assignment) =>
+        assignment.scheduled_shift_id === manualForm.scheduled_shift_id
+    );
+  }, [scheduleAssignments, manualForm.scheduled_shift_id]);
 
   function formatDate(value) {
     if (!value) return "-";
@@ -273,6 +362,37 @@ function AttendancePage() {
     return new Date(value).toISOString();
   }
 
+  function buildDateTime(dateString, timeString) {
+    if (!dateString || !timeString) return null;
+
+    const [year, month, day] = dateString.split("-").map(Number);
+    const [hour, minute] = String(timeString).split(":").map(Number);
+
+    return new Date(year, month - 1, day, hour, minute, 0, 0);
+  }
+
+  function buildDateTimeRange(dateString, startTimeString, endTimeString) {
+    const startAt = buildDateTime(dateString, startTimeString);
+    let endAt = buildDateTime(dateString, endTimeString);
+
+    if (startAt && endAt && endAt <= startAt) {
+      endAt = new Date(endAt.getTime() + 24 * 60 * 60 * 1000);
+    }
+
+    return {
+      startAt,
+      endAt,
+    };
+  }
+
+  function toDatetimeLocalFromDateAndTime(dateString, timeString) {
+    const date = buildDateTime(dateString, timeString);
+
+    if (!date) return "";
+
+    return toDatetimeLocal(date.toISOString());
+  }
+
   function openEditForm(record) {
     setEditingRecord(record);
 
@@ -296,6 +416,54 @@ function AttendancePage() {
       ...current,
       [field]: value,
     }));
+  }
+
+  function openManualForm() {
+    setEditingRecord(null);
+    setShowManualForm(true);
+    setManualForm(emptyManualForm);
+  }
+
+  function closeManualForm() {
+    setShowManualForm(false);
+    setManualForm(emptyManualForm);
+  }
+
+  function updateManualField(field, value) {
+    setManualForm((current) => {
+      const next = {
+        ...current,
+        [field]: value,
+      };
+
+      if (field === "participant_id" || field === "attendance_date") {
+        next.scheduled_shift_id = "";
+      }
+
+      if (field === "scheduled_shift_id") {
+        const assignment = scheduleAssignments.find(
+          (row) => row.scheduled_shift_id === value
+        );
+
+        if (assignment?.scheduled_shifts) {
+          const shift = assignment.scheduled_shifts;
+
+          next.participant_id = assignment.participant_id;
+          next.attendance_date = shift.shift_date;
+          next.clock_in_at = toDatetimeLocalFromDateAndTime(
+            shift.shift_date,
+            shift.start_time
+          );
+          next.clock_out_at = toDatetimeLocalFromDateAndTime(
+            shift.shift_date,
+            shift.end_time
+          );
+          next.status = "present";
+        }
+      }
+
+      return next;
+    });
   }
 
   async function handleSaveEdit(event) {
@@ -376,6 +544,164 @@ function AttendancePage() {
     await refreshAttendance();
   }
 
+  async function handleSaveManualAttendance(event) {
+    event.preventDefault();
+
+    if (!manualForm.participant_id) {
+      alert("Please select a participant.");
+      return;
+    }
+
+    if (!manualForm.attendance_date) {
+      alert("Please select an attendance date.");
+      return;
+    }
+
+    if (!manualForm.clock_in_at || !manualForm.clock_out_at) {
+      alert("Please enter both clock in and clock out times.");
+      return;
+    }
+
+    if (!manualForm.adjustment_reason.trim()) {
+      alert("Please enter a reason for this manual attendance.");
+      return;
+    }
+
+    const clockInDate = new Date(manualForm.clock_in_at);
+    const clockOutDate = new Date(manualForm.clock_out_at);
+
+    if (
+      Number.isNaN(clockInDate.getTime()) ||
+      Number.isNaN(clockOutDate.getTime()) ||
+      clockOutDate <= clockInDate
+    ) {
+      alert("Clock out must be after clock in.");
+      return;
+    }
+
+    setSaving(true);
+
+    const shift = selectedManualSchedule?.scheduled_shifts;
+    const scheduledRange = shift
+      ? buildDateTimeRange(shift.shift_date, shift.start_time, shift.end_time)
+      : { startAt: null, endAt: null };
+
+    const arrivalDeltaMinutes = scheduledRange.startAt
+      ? Math.round(
+          (clockInDate.getTime() - scheduledRange.startAt.getTime()) /
+            1000 /
+            60
+        )
+      : null;
+
+    const payload = {
+      participant_id: manualForm.participant_id,
+      scheduled_shift_id: manualForm.scheduled_shift_id || null,
+      clock_session_id: null,
+      attendance_date: manualForm.attendance_date,
+      clock_in_at: clockInDate.toISOString(),
+      clock_out_at: clockOutDate.toISOString(),
+      happy_score_in: manualForm.happy_score_in
+        ? Number(manualForm.happy_score_in)
+        : null,
+      happy_score_out: manualForm.happy_score_out
+        ? Number(manualForm.happy_score_out)
+        : null,
+      status: manualForm.status,
+      clock_status: "clocked_out",
+      scheduled_start_at: scheduledRange.startAt
+        ? scheduledRange.startAt.toISOString()
+        : null,
+      scheduled_end_at: scheduledRange.endAt
+        ? scheduledRange.endAt.toISOString()
+        : null,
+      arrival_delta_minutes: arrivalDeltaMinutes,
+      grace_period_minutes: scheduledRange.startAt
+        ? LATE_GRACE_PERIOD_MINUTES
+        : null,
+      manually_adjusted: true,
+      adjustment_reason: manualForm.adjustment_reason.trim(),
+    };
+
+    let attendanceRecordId = null;
+
+    if (manualForm.scheduled_shift_id) {
+      const { data: existingRecord, error: existingError } = await supabase
+        .from("attendance_records")
+        .select("id")
+        .eq("participant_id", manualForm.participant_id)
+        .eq("scheduled_shift_id", manualForm.scheduled_shift_id)
+        .maybeSingle();
+
+      if (existingError) {
+        setSaving(false);
+        console.error("Error checking attendance:", existingError);
+        alert(existingError.message);
+        return;
+      }
+
+      if (existingRecord?.id) {
+        attendanceRecordId = existingRecord.id;
+
+        const { error: updateError } = await supabase
+          .from("attendance_records")
+          .update(payload)
+          .eq("id", attendanceRecordId);
+
+        if (updateError) {
+          setSaving(false);
+          console.error("Error updating manual attendance:", updateError);
+          alert(updateError.message);
+          return;
+        }
+      }
+    }
+
+    if (!attendanceRecordId) {
+      const { data: insertedRecord, error: insertError } = await supabase
+        .from("attendance_records")
+        .insert(payload)
+        .select("id")
+        .single();
+
+      if (insertError) {
+        setSaving(false);
+        console.error("Error creating manual attendance:", insertError);
+        alert(insertError.message);
+        return;
+      }
+
+      attendanceRecordId = insertedRecord.id;
+    }
+
+    if (manualForm.scheduled_shift_id) {
+      await supabase
+        .from("scheduled_shift_participants")
+        .update({ status: manualForm.status })
+        .eq("scheduled_shift_id", manualForm.scheduled_shift_id)
+        .eq("participant_id", manualForm.participant_id);
+    }
+
+    const recalculationResult = await recalculateAttendanceServiceHours(
+      attendanceRecordId
+    );
+
+    if (!recalculationResult.success) {
+      console.error(
+        "Service hours recalculation failed:",
+        recalculationResult.error
+      );
+
+      alert(
+        "Manual attendance was saved, but service hours could not be refreshed. Please review this record."
+      );
+    }
+
+    setSaving(false);
+    closeManualForm();
+    await refreshAttendance();
+  }
+
   function clearFilters() {
     setSearch("");
     setParticipantFilter("");
@@ -391,10 +717,17 @@ function AttendancePage() {
           <h2>Attendance</h2>
         </div>
 
-        <Button variant="secondary" onClick={refreshAttendance} disabled={loading}>
-          <RefreshCcw size={17} />
-          {loading ? "Refreshing..." : "Refresh"}
-        </Button>
+        <div className="toolbar">
+          <Button variant="secondary" onClick={openManualForm}>
+            <Plus size={17} />
+            Add Manual Attendance
+          </Button>
+
+          <Button variant="secondary" onClick={refreshAttendance} disabled={loading}>
+            <RefreshCcw size={17} />
+            {loading ? "Refreshing..." : "Refresh"}
+          </Button>
+        </div>
       </div>
 
       <Card>
@@ -454,6 +787,177 @@ function AttendancePage() {
           </Button>
         </div>
       </Card>
+
+      {showManualForm && (
+        <div ref={manualFormRef}>
+          <Card>
+            <div className="page__header">
+              <div>
+                <p className="eyebrow">Manual Attendance</p>
+                <h3>Add Manual Attendance</h3>
+              </div>
+
+              <Button variant="ghost" onClick={closeManualForm}>
+                Cancel
+              </Button>
+            </div>
+
+            <form onSubmit={handleSaveManualAttendance}>
+              <div className="form-grid">
+                <Select
+                  id="manual-participant"
+                  label="Participant"
+                  value={manualForm.participant_id}
+                  onChange={(event) =>
+                    updateManualField("participant_id", event.target.value)
+                  }
+                  required
+                >
+                  <option value="">Select participant</option>
+                  {participants.map((participant) => (
+                    <option key={participant.id} value={participant.id}>
+                      {participant.participant_code} - {participant.first_name}{" "}
+                      {participant.last_name}
+                    </option>
+                  ))}
+                </Select>
+
+                <Input
+                  id="manual-date"
+                  label="Date"
+                  type="date"
+                  value={manualForm.attendance_date}
+                  onChange={(event) =>
+                    updateManualField("attendance_date", event.target.value)
+                  }
+                  required
+                />
+
+                <Select
+                  id="manual-schedule"
+                  label="Schedule"
+                  value={manualForm.scheduled_shift_id}
+                  onChange={(event) =>
+                    updateManualField("scheduled_shift_id", event.target.value)
+                  }
+                >
+                  <option value="">Unscheduled / Make-Up Shift</option>
+                  {manualScheduleOptions.map((assignment) => {
+                    const shift = assignment.scheduled_shifts;
+
+                    return (
+                      <option
+                        key={assignment.id}
+                        value={assignment.scheduled_shift_id}
+                      >
+                        {formatDate(shift.shift_date)} - {shift.title} (
+                        {formatTime(shift.start_time)} -{" "}
+                        {formatTime(shift.end_time)})
+                      </option>
+                    );
+                  })}
+                </Select>
+
+                <Select
+                  id="manual-status"
+                  label="Status"
+                  value={manualForm.status}
+                  onChange={(event) =>
+                    updateManualField("status", event.target.value)
+                  }
+                >
+                  {statusOptions.map((status) => (
+                    <option key={status} value={status}>
+                      {formatStatusLabel(status)}
+                    </option>
+                  ))}
+                </Select>
+
+                <Input
+                  id="manual-clock-in"
+                  label="Clock In"
+                  type="datetime-local"
+                  value={manualForm.clock_in_at}
+                  onChange={(event) =>
+                    updateManualField("clock_in_at", event.target.value)
+                  }
+                  required
+                />
+
+                <Input
+                  id="manual-clock-out"
+                  label="Clock Out"
+                  type="datetime-local"
+                  value={manualForm.clock_out_at}
+                  onChange={(event) =>
+                    updateManualField("clock_out_at", event.target.value)
+                  }
+                  required
+                />
+
+                <Select
+                  id="manual-happy-in"
+                  label="Happy Score In"
+                  value={manualForm.happy_score_in}
+                  onChange={(event) =>
+                    updateManualField("happy_score_in", event.target.value)
+                  }
+                >
+                  <option value="">None</option>
+                  {Array.from({ length: 10 }, (_, index) => (
+                    <option key={index + 1} value={index + 1}>
+                      {index + 1}
+                    </option>
+                  ))}
+                </Select>
+
+                <Select
+                  id="manual-happy-out"
+                  label="Happy Score Out"
+                  value={manualForm.happy_score_out}
+                  onChange={(event) =>
+                    updateManualField("happy_score_out", event.target.value)
+                  }
+                >
+                  <option value="">None</option>
+                  {Array.from({ length: 10 }, (_, index) => (
+                    <option key={index + 1} value={index + 1}>
+                      {index + 1}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+
+              <label className="field field--full">
+                <span className="field__label">Reason</span>
+                <textarea
+                  className="input textarea"
+                  value={manualForm.adjustment_reason}
+                  onChange={(event) =>
+                    updateManualField("adjustment_reason", event.target.value)
+                  }
+                  placeholder="Example: Participant attended but forgot to clock in."
+                  required
+                />
+              </label>
+
+              <div className="form-actions">
+                <Button type="submit" disabled={saving}>
+                  {saving ? "Saving..." : "Save Manual Attendance"}
+                </Button>
+
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={closeManualForm}
+                >
+                  Cancel
+                </Button>
+              </div>
+            </form>
+          </Card>
+        </div>
+      )}
 
       {editingRecord && (
         <div ref={editFormRef}>
