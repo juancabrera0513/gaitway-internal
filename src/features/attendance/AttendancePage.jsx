@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Edit, Plus, RefreshCcw, Search } from "lucide-react";
+import { Edit, Plus, RefreshCcw, Search, Trash2 } from "lucide-react";
 import { supabase } from "../../lib/supabaseClient";
 import { autoMarkAbsencesForEndedShifts } from "../../lib/attendanceAutomation";
 import { recalculateAttendanceServiceHours } from "../../lib/serviceHours";
@@ -537,6 +537,100 @@ function AttendancePage() {
       alert(
         "Attendance was updated, but service hours could not be refreshed. Please review this record."
       );
+    }
+
+    setSaving(false);
+    closeEditForm();
+    await refreshAttendance();
+  }
+
+  async function handleDeleteAttendance(record) {
+    const recordLabel = [
+      record.participants?.participant_code,
+      record.participants?.first_name,
+      record.participants?.last_name,
+      formatDate(record.attendance_date),
+    ]
+      .filter(Boolean)
+      .join(" ");
+
+    const confirmed = window.confirm(
+      `Remove this attendance record?\n\n${recordLabel}\n\nThis will take the record out of attendance reports and grant exports. If this person was scheduled, their schedule status will be changed to Excused so the absence is not added again.`
+    );
+
+    if (!confirmed) return;
+
+    const reason = window.prompt(
+      "Please enter a short reason for removing this attendance record:"
+    );
+
+    if (reason === null) return;
+
+    if (!reason.trim()) {
+      alert("Please enter a reason before removing this attendance record.");
+      return;
+    }
+
+    const finalConfirm = window.confirm(
+      "Are you sure you want to remove this attendance record?"
+    );
+
+    if (!finalConfirm) return;
+
+    setSaving(true);
+
+    const { error: unassignedError } = await supabase
+      .from("unassigned_service_hours")
+      .delete()
+      .eq("attendance_record_id", record.id);
+
+    if (unassignedError) {
+      setSaving(false);
+      console.error("Error deleting unassigned service hours:", unassignedError);
+      alert(unassignedError.message);
+      return;
+    }
+
+    const { error: serviceHoursError } = await supabase
+      .from("attendance_service_hours")
+      .delete()
+      .eq("attendance_record_id", record.id);
+
+    if (serviceHoursError) {
+      setSaving(false);
+      console.error("Error deleting service hours:", serviceHoursError);
+      alert(serviceHoursError.message);
+      return;
+    }
+
+    const { error: attendanceError } = await supabase
+      .from("attendance_records")
+      .delete()
+      .eq("id", record.id);
+
+    if (attendanceError) {
+      setSaving(false);
+      console.error("Error deleting attendance:", attendanceError);
+      alert(attendanceError.message);
+      return;
+    }
+
+    if (record.scheduled_shift_id) {
+      const { error: scheduleStatusError } = await supabase
+        .from("scheduled_shift_participants")
+        .update({ status: "excused" })
+        .eq("scheduled_shift_id", record.scheduled_shift_id)
+        .eq("participant_id", record.participant_id);
+
+      if (scheduleStatusError) {
+        console.error(
+          "Attendance deleted, but schedule status update failed:",
+          scheduleStatusError
+        );
+        alert(
+          "The attendance record was removed, but the schedule status could not be changed to Excused. Please review the schedule."
+        );
+      }
     }
 
     setSaving(false);
@@ -1172,10 +1266,25 @@ function AttendancePage() {
                   </td>
 
                   <td>
-                    <Button variant="secondary" onClick={() => openEditForm(record)}>
-                      <Edit size={16} />
-                      Edit
-                    </Button>
+                    <div className="toolbar">
+                      <Button
+                        variant="secondary"
+                        onClick={() => openEditForm(record)}
+                        disabled={saving}
+                      >
+                        <Edit size={16} />
+                        Edit
+                      </Button>
+
+                      <Button
+                        variant="danger"
+                        onClick={() => handleDeleteAttendance(record)}
+                        disabled={saving}
+                      >
+                        <Trash2 size={16} />
+                        Remove Record
+                      </Button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -1260,9 +1369,19 @@ function AttendancePage() {
                   <Button
                     variant="secondary"
                     onClick={() => openEditForm(record)}
+                    disabled={saving}
                   >
                     <Edit size={16} />
                     Edit
+                  </Button>
+
+                  <Button
+                    variant="danger"
+                    onClick={() => handleDeleteAttendance(record)}
+                    disabled={saving}
+                  >
+                    <Trash2 size={16} />
+                    Remove Record
                   </Button>
                 </div>
               </div>
