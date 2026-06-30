@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import { Plus, RotateCcw, Save, Trash2, XCircle } from "lucide-react";
 import { useNavigate, useParams } from "react-router-dom";
 import { supabase } from "../../lib/supabaseClient";
@@ -56,14 +56,6 @@ function ScheduleBuilderPage() {
   const [saving, setSaving] = useState(false);
 
   const isProtectedEdit = isEditMode && hasAttendanceRecords;
-
-  useEffect(() => {
-    document.title = isEditMode
-      ? "Edit Schedule | GaitWay Internal"
-      : "Create Schedule | GaitWay Internal";
-
-    loadInitialData();
-  }, [scheduleId]);
 
   async function loadInitialData() {
     setLoading(true);
@@ -148,6 +140,18 @@ function ScheduleBuilderPage() {
 
     setLoading(false);
   }
+
+  const loadScheduleData = useEffectEvent(loadInitialData);
+
+  useEffect(() => {
+    document.title = isEditMode
+      ? "Edit Schedule | GaitWay Internal"
+      : "Create Schedule | GaitWay Internal";
+
+    const loadTimer = window.setTimeout(loadScheduleData, 0);
+
+    return () => window.clearTimeout(loadTimer);
+  }, [scheduleId, isEditMode]);
 
   async function loadScheduleForEdit() {
     const [scheduleResult, attendanceResult] = await Promise.all([

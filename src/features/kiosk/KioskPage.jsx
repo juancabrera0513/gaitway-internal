@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import {
   AlertCircle,
   CalendarDays,
@@ -27,6 +27,26 @@ const emptyPopup = {
   cancelLabel: "",
   onConfirm: null,
 };
+
+function buildDateTime(dateString, timeString) {
+  if (!dateString || !timeString) return null;
+
+  const [year, month, day] = dateString.split("-").map(Number);
+  const [hour, minute] = timeString.split(":").map(Number);
+
+  return new Date(year, month - 1, day, hour, minute, 0, 0);
+}
+
+function buildDateTimeRange(dateString, startTimeString, endTimeString) {
+  const startAt = buildDateTime(dateString, startTimeString);
+  let endAt = buildDateTime(dateString, endTimeString);
+
+  if (startAt && endAt && endAt <= startAt) {
+    endAt = new Date(endAt.getTime() + 24 * 60 * 60 * 1000);
+  }
+
+  return { startAt, endAt };
+}
 
 function KioskPage() {
   const { signOut } = useAuth();
@@ -101,20 +121,6 @@ function KioskPage() {
 
     return scheduleOptions[0] || null;
   }, [scheduleMatches]);
-
-  useEffect(() => {
-    document.title = "Kiosk | GaitWay";
-    loadData();
-  }, []);
-
-  useEffect(() => {
-    if (!selectedParticipantId) {
-      setScheduleMatches([]);
-      return;
-    }
-
-    loadSchedulesForParticipant(selectedParticipantId);
-  }, [selectedParticipantId]);
 
   async function loadData() {
     setLoading(true);
@@ -251,6 +257,33 @@ function KioskPage() {
     setScheduleLoading(false);
   }
 
+  const loadInitialData = useEffectEvent(loadData);
+  const loadParticipantSchedules = useEffectEvent(loadSchedulesForParticipant);
+
+  useEffect(() => {
+    document.title = "Kiosk | GaitWay";
+    const loadTimer = window.setTimeout(loadInitialData, 0);
+
+    return () => window.clearTimeout(loadTimer);
+  }, []);
+
+  useEffect(() => {
+    if (!selectedParticipantId) {
+      const clearTimer = window.setTimeout(() => {
+        setScheduleMatches([]);
+      }, 0);
+
+      return () => window.clearTimeout(clearTimer);
+    }
+
+    const loadTimer = window.setTimeout(
+      () => loadParticipantSchedules(selectedParticipantId),
+      0
+    );
+
+    return () => window.clearTimeout(loadTimer);
+  }, [selectedParticipantId]);
+
   function resetForm() {
     setSelectedParticipantId("");
     setPin("");
@@ -321,29 +354,6 @@ function KioskPage() {
     const nextDay = String(date.getDate()).padStart(2, "0");
 
     return `${nextYear}-${nextMonth}-${nextDay}`;
-  }
-
-  function buildDateTime(dateString, timeString) {
-    if (!dateString || !timeString) return null;
-
-    const [year, month, day] = dateString.split("-").map(Number);
-    const [hour, minute] = timeString.split(":").map(Number);
-
-    return new Date(year, month - 1, day, hour, minute, 0, 0);
-  }
-
-  function buildDateTimeRange(dateString, startTimeString, endTimeString) {
-    const startAt = buildDateTime(dateString, startTimeString);
-    let endAt = buildDateTime(dateString, endTimeString);
-
-    if (startAt && endAt && endAt <= startAt) {
-      endAt = new Date(endAt.getTime() + 24 * 60 * 60 * 1000);
-    }
-
-    return {
-      startAt,
-      endAt,
-    };
   }
 
   function showPopup(options) {

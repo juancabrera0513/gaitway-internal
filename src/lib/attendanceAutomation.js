@@ -1,25 +1,13 @@
 import { supabase } from "./supabaseClient";
 
-function todayDateString() {
-  const today = new Date();
-  const year = today.getFullYear();
-  const month = String(today.getMonth() + 1).padStart(2, "0");
-  const day = String(today.getDate()).padStart(2, "0");
+const ABSENCE_CATCH_UP_DAYS = 30;
+
+function toLocalDateString(date = new Date()) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
 
   return `${year}-${month}-${day}`;
-}
-
-function addDaysToDateString(dateString, days) {
-  const [year, month, day] = dateString.split("-").map(Number);
-  const date = new Date(year, month - 1, day);
-
-  date.setDate(date.getDate() + days);
-
-  const nextYear = date.getFullYear();
-  const nextMonth = String(date.getMonth() + 1).padStart(2, "0");
-  const nextDay = String(date.getDate()).padStart(2, "0");
-
-  return `${nextYear}-${nextMonth}-${nextDay}`;
 }
 
 function buildDateTime(dateString, timeString) {
@@ -59,10 +47,12 @@ function shouldSkipStatus(status) {
 }
 
 export async function autoMarkAbsencesForEndedShifts() {
-  const today = todayDateString();
-  const yesterday = addDaysToDateString(today, -1);
-  const tomorrow = addDaysToDateString(today, 1);
   const now = new Date();
+  const catchUpStart = new Date(now);
+  catchUpStart.setDate(catchUpStart.getDate() - ABSENCE_CATCH_UP_DAYS);
+
+  const today = toLocalDateString(now);
+  const catchUpStartDate = toLocalDateString(catchUpStart);
 
   const { data: scheduledRows, error: scheduleError } = await supabase
     .from("scheduled_shift_participants")
@@ -82,8 +72,8 @@ export async function autoMarkAbsencesForEndedShifts() {
       )
     `
     )
-    .gte("scheduled_shifts.shift_date", yesterday)
-    .lte("scheduled_shifts.shift_date", tomorrow)
+    .gte("scheduled_shifts.shift_date", catchUpStartDate)
+    .lte("scheduled_shifts.shift_date", today)
     .eq("scheduled_shifts.is_cancelled", false);
 
   if (scheduleError) {

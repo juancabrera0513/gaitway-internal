@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import {
   CalendarDays,
   ChevronLeft,
@@ -33,11 +33,6 @@ function SchedulesPage() {
   }, [weekStart]);
 
   const weekEnd = weekDays[6];
-
-  useEffect(() => {
-    document.title = "Schedules | GaitWay Internal";
-    loadData();
-  }, [weekStart]);
 
   async function loadData() {
     setLoading(true);
@@ -164,6 +159,15 @@ function SchedulesPage() {
 
     return groups;
   }, [filteredSchedules, weekDays]);
+
+  const loadScheduleList = useEffectEvent(loadData);
+
+  useEffect(() => {
+    document.title = "Schedules | GaitWay Internal";
+    const loadTimer = window.setTimeout(loadScheduleList, 0);
+
+    return () => window.clearTimeout(loadTimer);
+  }, [weekStart]);
 
   function goToPreviousWeek() {
     const date = parseLocalDate(weekStart);

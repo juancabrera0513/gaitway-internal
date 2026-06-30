@@ -245,70 +245,68 @@ async function approveServiceRowsForAttendance({
   };
 }
 
-async function createUnscheduledAttendance({ session }) {
-  const sessionStartAt = new Date(session.clock_in_at);
-  const sessionEndAt = new Date(session.clock_out_at);
-
-  const attendancePayload = {
-    participant_id: session.participant_id,
-    scheduled_shift_id: null,
-    clock_session_id: session.id,
-    attendance_date: toLocalDateString(sessionStartAt),
-    clock_in_at: sessionStartAt.toISOString(),
-    clock_out_at: sessionEndAt.toISOString(),
-    happy_score_in: session.happy_score_in,
-    happy_score_out: session.happy_score_out,
-    status: "make_up",
-    clock_status: "clocked_out",
-    scheduled_start_at: null,
-    scheduled_end_at: null,
-    arrival_delta_minutes: null,
-    grace_period_minutes: LATE_GRACE_PERIOD_MINUTES,
-  };
-
-  const { data: attendanceRecord, error: attendanceError } = await supabase
+async function cleanupClockSessionResults(
+  clockSessionId,
+  { scheduleStatus = "scheduled" } = {}
+) {
+  const { data: attendanceRows, error: loadError } = await supabase
     .from("attendance_records")
-    .insert(attendancePayload)
-    .select("id")
-    .single();
+    .select("id, participant_id, scheduled_shift_id")
+    .eq("clock_session_id", clockSessionId);
 
-  if (attendanceError) {
-    return {
-      success: false,
-      error: attendanceError,
-    };
-  }
+  if (loadError) return { success: false, error: loadError };
 
-  const hours = calculateHours(sessionStartAt, sessionEndAt);
+  const attendanceIds = (attendanceRows || []).map((row) => row.id);
 
-  if (hours > 0) {
+  if (attendanceIds.length > 0) {
     const { error: unassignedError } = await supabase
       .from("unassigned_service_hours")
-      .insert({
-        attendance_record_id: attendanceRecord.id,
-        participant_id: session.participant_id,
-        scheduled_shift_id: null,
-        clock_session_id: session.id,
-        service_date: toLocalDateString(sessionStartAt),
-        start_at: sessionStartAt.toISOString(),
-        end_at: sessionEndAt.toISOString(),
-        hours,
-        reason: "outside_service_blocks",
-        status: "pending",
-      });
+      .delete()
+      .in("attendance_record_id", attendanceIds);
 
-    if (unassignedError) {
-      return {
-        success: false,
-        error: unassignedError,
-      };
-    }
+    if (unassignedError) return { success: false, error: unassignedError };
+
+    const { error: serviceHoursError } = await supabase
+      .from("attendance_service_hours")
+      .delete()
+      .in("attendance_record_id", attendanceIds);
+
+    if (serviceHoursError) return { success: false, error: serviceHoursError };
+
+    const { error: attendanceError } = await supabase
+      .from("attendance_records")
+      .delete()
+      .in("id", attendanceIds);
+
+    if (attendanceError) return { success: false, error: attendanceError };
   }
 
-  return {
-    success: true,
-    error: null,
-  };
+  const scheduledRows = (attendanceRows || []).filter(
+    (row) => row.scheduled_shift_id
+  );
+
+  for (const row of scheduledRows) {
+    const { error } = await supabase
+      .from("scheduled_shift_participants")
+      .update({ status: scheduleStatus })
+      .eq("participant_id", row.participant_id)
+      .eq("scheduled_shift_id", row.scheduled_shift_id);
+
+    if (error) return { success: false, error };
+  }
+
+  return { success: true, error: null };
+}
+
+async function markSessionForReview(sessionId, closeReason, notes = null) {
+  await supabase
+    .from("participant_clock_sessions")
+    .update({
+      status: "needs_review",
+      close_reason: closeReason,
+      notes,
+    })
+    .eq("id", sessionId);
 }
 
 async function createOrUpdateUnscheduledAttendance({ session }) {
@@ -844,12 +842,42 @@ export async function resolveReviewedClockSession({
       .select("*")
       .single();
 
+    if (updateError) {
+      return {
+        success: false,
+        session: currentSession,
+        attendanceCount: 0,
+        error: updateError,
+        code: "void_failed",
+      };
+    }
+
+    const cleanupResult = await cleanupClockSessionResults(sessionId, {
+      scheduleStatus: "excused",
+    });
+
+    if (!cleanupResult.success) {
+      await markSessionForReview(
+        sessionId,
+        "void_cleanup_failed",
+        reviewedNotes
+      );
+
+      return {
+        success: false,
+        session: updatedSession,
+        attendanceCount: 0,
+        error: cleanupResult.error,
+        code: "void_cleanup_failed",
+      };
+    }
+
     return {
-      success: !updateError,
-      session: updatedSession || currentSession,
+      success: true,
+      session: updatedSession,
       attendanceCount: 0,
-      error: updateError,
-      code: updateError ? "void_failed" : "voided",
+      error: null,
+      code: "voided",
     };
   }
 
@@ -862,6 +890,18 @@ export async function resolveReviewedClockSession({
   };
 
   if (mode === "unassigned") {
+    const cleanupResult = await cleanupClockSessionResults(sessionId);
+
+    if (!cleanupResult.success) {
+      return {
+        success: false,
+        session: currentSession,
+        attendanceCount: 0,
+        error: cleanupResult.error,
+        code: "cleanup_failed",
+      };
+    }
+
     const { data: updatedSession, error: updateError } = await supabase
       .from("participant_clock_sessions")
       .update({
@@ -893,6 +933,14 @@ export async function resolveReviewedClockSession({
         notes: reviewedNotes,
       },
     });
+
+    if (!result.success) {
+      await markSessionForReview(
+        sessionId,
+        "unassigned_processing_failed",
+        reviewedNotes
+      );
+    }
 
     return {
       success: result.success,
@@ -959,6 +1007,18 @@ export async function resolveReviewedClockSession({
         "Selected schedules still overlap. Choose only the correct schedule or send the time to Unassigned Hours."
       ),
       code: "selected_schedules_overlap",
+    };
+  }
+
+  const cleanupResult = await cleanupClockSessionResults(sessionId);
+
+  if (!cleanupResult.success) {
+    return {
+      success: false,
+      session: currentSession,
+      attendanceCount: 0,
+      error: cleanupResult.error,
+      code: "cleanup_failed",
     };
   }
 
@@ -1191,15 +1251,23 @@ export async function closeClockSession({
   }
 
   if (coveredSchedules.length === 0) {
-    const unscheduledResult = await createUnscheduledAttendance({
+    const unscheduledResult = await createOrUpdateUnscheduledAttendance({
       session: updatedSession,
     });
+
+    if (!unscheduledResult.success) {
+      await markSessionForReview(
+        sessionId,
+        "unscheduled_processing_failed",
+        notes.trim() || null
+      );
+    }
 
     return {
       success: unscheduledResult.success,
       session: updatedSession,
       attendanceCount: unscheduledResult.success ? 1 : 0,
-      needsReview: false,
+      needsReview: !unscheduledResult.success,
       error: unscheduledResult.error,
       code: unscheduledResult.success
         ? "closed_unscheduled"

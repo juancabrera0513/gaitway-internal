@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   CalendarDays,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   RefreshCcw,
   TimerReset,
@@ -11,6 +13,8 @@ import { autoMarkAbsencesForEndedShifts } from "../../lib/attendanceAutomation";
 import Card from "../../components/ui/Card";
 import Button from "../../components/ui/Button";
 import Badge from "../../components/ui/Badge";
+
+const OPEN_SESSIONS_PER_PAGE = 5;
 
 function DashboardPage() {
   const [stats, setStats] = useState({
@@ -24,6 +28,7 @@ function DashboardPage() {
 
   const [todaySchedules, setTodaySchedules] = useState([]);
   const [openSessions, setOpenSessions] = useState([]);
+  const [openSessionsPage, setOpenSessionsPage] = useState(0);
   const [loading, setLoading] = useState(true);
 
   const openParticipantIds = useMemo(() => {
@@ -34,10 +39,18 @@ function DashboardPage() {
     );
   }, [openSessions]);
 
-  useEffect(() => {
-    document.title = "Dashboard | GaitWay Internal";
-    initDashboard();
-  }, []);
+  const openSessionsPageCount = Math.max(
+    1,
+    Math.ceil(openSessions.length / OPEN_SESSIONS_PER_PAGE)
+  );
+  const currentOpenSessionsPage = Math.min(
+    openSessionsPage,
+    openSessionsPageCount - 1
+  );
+  const paginatedOpenSessions = useMemo(() => {
+    const start = currentOpenSessionsPage * OPEN_SESSIONS_PER_PAGE;
+    return openSessions.slice(start, start + OPEN_SESSIONS_PER_PAGE);
+  }, [currentOpenSessionsPage, openSessions]);
 
   function todayDateString() {
     const today = new Date();
@@ -195,6 +208,15 @@ function DashboardPage() {
     });
   }
 
+  const loadInitialDashboard = useEffectEvent(initDashboard);
+
+  useEffect(() => {
+    document.title = "Dashboard | GaitWay Internal";
+    const loadTimer = window.setTimeout(loadInitialDashboard, 0);
+
+    return () => window.clearTimeout(loadTimer);
+  }, []);
+
   async function refreshDashboard() {
     setLoading(true);
     await autoMarkAbsencesForEndedShifts();
@@ -346,7 +368,7 @@ function DashboardPage() {
             <p className="muted">No participants are currently checked in.</p>
           ) : (
             <div className="active-list">
-              {openSessions.map((session) => (
+              {paginatedOpenSessions.map((session) => (
                 <div key={session.id} className="active-item">
                   <div>
                     <strong>
@@ -371,6 +393,60 @@ function DashboardPage() {
                   </Badge>
                 </div>
               ))}
+
+              {openSessions.length > OPEN_SESSIONS_PER_PAGE && (
+                <div className="dashboard-pagination">
+                  <span className="muted">
+                    {currentOpenSessionsPage * OPEN_SESSIONS_PER_PAGE + 1}-
+                    {Math.min(
+                      (currentOpenSessionsPage + 1) * OPEN_SESSIONS_PER_PAGE,
+                      openSessions.length
+                    )}{" "}
+                    of {openSessions.length}
+                  </span>
+
+                  <div className="dashboard-pagination__controls">
+                    <Button
+                      variant="secondary"
+                      className="dashboard-pagination__button"
+                      aria-label="Previous sessions"
+                      title="Previous sessions"
+                      disabled={currentOpenSessionsPage === 0}
+                      onClick={() =>
+                        setOpenSessionsPage(
+                          Math.max(0, currentOpenSessionsPage - 1)
+                        )
+                      }
+                    >
+                      <ChevronLeft size={18} />
+                    </Button>
+
+                    <span className="dashboard-pagination__page">
+                      {currentOpenSessionsPage + 1} / {openSessionsPageCount}
+                    </span>
+
+                    <Button
+                      variant="secondary"
+                      className="dashboard-pagination__button"
+                      aria-label="Next sessions"
+                      title="Next sessions"
+                      disabled={
+                        currentOpenSessionsPage >= openSessionsPageCount - 1
+                      }
+                      onClick={() =>
+                        setOpenSessionsPage(
+                          Math.min(
+                            openSessionsPageCount - 1,
+                            currentOpenSessionsPage + 1
+                          )
+                        )
+                      }
+                    >
+                      <ChevronRight size={18} />
+                    </Button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </Card>

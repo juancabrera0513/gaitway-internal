@@ -17,13 +17,15 @@ function AppLayout() {
   }
 
   useEffect(() => {
-    closeSidebar();
+    const closeTimer = window.setTimeout(closeSidebar, 0);
 
     window.scrollTo({
       top: 0,
       left: 0,
       behavior: "instant",
     });
+
+    return () => window.clearTimeout(closeTimer);
   }, [location.pathname]);
 
   useEffect(() => {

@@ -80,6 +80,7 @@ async function loadAttendanceRecord(attendanceRecordId) {
       clock_in_at,
       clock_out_at,
       status,
+      manually_adjusted,
       scheduled_shifts (
         id,
         shift_date,
@@ -163,6 +164,42 @@ async function insertUnassignedRows(rows) {
     success: !error,
     error,
   };
+}
+
+async function loadCalculatedRows(attendanceRecordId) {
+  const [serviceResult, unassignedResult] = await Promise.all([
+    supabase
+      .from("attendance_service_hours")
+      .select("*")
+      .eq("attendance_record_id", attendanceRecordId)
+      .not("scheduled_service_block_id", "is", null),
+    supabase
+      .from("unassigned_service_hours")
+      .select("*")
+      .eq("attendance_record_id", attendanceRecordId)
+      .neq("status", "assigned"),
+  ]);
+
+  return {
+    serviceRows: serviceResult.data || [],
+    unassignedRows: unassignedResult.data || [],
+    error: serviceResult.error || unassignedResult.error || null,
+  };
+}
+
+async function restoreCalculatedRows({
+  attendanceRecordId,
+  serviceRows,
+  unassignedRows,
+}) {
+  await clearCalculatedServiceHours(attendanceRecordId);
+  await clearCalculatedUnassignedHours(attendanceRecordId);
+
+  const serviceResult = await insertServiceHourRows(serviceRows);
+
+  if (!serviceResult.success) return serviceResult;
+
+  return insertUnassignedRows(unassignedRows);
 }
 
 function buildServiceRowsForAttendance({
@@ -409,19 +446,6 @@ export async function recalculateAttendanceServiceHours(attendanceRecordId) {
     };
   }
 
-  const clearServiceResult = await clearCalculatedServiceHours(attendanceRecordId);
-
-  if (!clearServiceResult.success) {
-    return clearServiceResult;
-  }
-
-  const clearUnassignedResult =
-    await clearCalculatedUnassignedHours(attendanceRecordId);
-
-  if (!clearUnassignedResult.success) {
-    return clearUnassignedResult;
-  }
-
   const approvedBy = await getCurrentUserId();
 
   const { serviceRows, unassignedRows } = buildServiceRowsForAttendance({
@@ -433,15 +457,52 @@ export async function recalculateAttendanceServiceHours(attendanceRecordId) {
       : "system_scheduled_block",
   });
 
+  const previousRows = await loadCalculatedRows(attendanceRecordId);
+
+  if (previousRows.error) {
+    return {
+      success: false,
+      error: previousRows.error,
+    };
+  }
+
+  const clearServiceResult = await clearCalculatedServiceHours(attendanceRecordId);
+
+  if (!clearServiceResult.success) {
+    return clearServiceResult;
+  }
+
+  const clearUnassignedResult =
+    await clearCalculatedUnassignedHours(attendanceRecordId);
+
+  if (!clearUnassignedResult.success) {
+    await restoreCalculatedRows({
+      attendanceRecordId,
+      serviceRows: previousRows.serviceRows,
+      unassignedRows: previousRows.unassignedRows,
+    });
+    return clearUnassignedResult;
+  }
+
   const serviceInsertResult = await insertServiceHourRows(serviceRows);
 
   if (!serviceInsertResult.success) {
+    await restoreCalculatedRows({
+      attendanceRecordId,
+      serviceRows: previousRows.serviceRows,
+      unassignedRows: previousRows.unassignedRows,
+    });
     return serviceInsertResult;
   }
 
   const unassignedInsertResult = await insertUnassignedRows(unassignedRows);
 
   if (!unassignedInsertResult.success) {
+    await restoreCalculatedRows({
+      attendanceRecordId,
+      serviceRows: previousRows.serviceRows,
+      unassignedRows: previousRows.unassignedRows,
+    });
     return unassignedInsertResult;
   }
 

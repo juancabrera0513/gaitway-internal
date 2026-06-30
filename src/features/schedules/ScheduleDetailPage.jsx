@@ -1,9 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
-  BarChart3,
-  CalendarDays,
-  Clock,
   Copy,
   Edit,
   Plus,
@@ -13,7 +10,6 @@ import {
   Trash2,
   UserCheck,
   UserPlus,
-  Users,
   X,
 } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -76,11 +72,6 @@ function ScheduleDetailPage() {
   const copyFormRef = useRef(null);
   const addParticipantFormRef = useRef(null);
   const manageBlocksFormRef = useRef(null);
-
-  useEffect(() => {
-    document.title = "Schedule Details | GaitWay Internal";
-    loadData();
-  }, [scheduleId]);
 
   useEffect(() => {
     if (showCopyForm && copyFormRef.current) {
@@ -411,6 +402,15 @@ function ScheduleDetailPage() {
       topics,
     };
   }, [attendanceRecords]);
+
+  const loadScheduleDetails = useEffectEvent(loadData);
+
+  useEffect(() => {
+    document.title = "Schedule Details | GaitWay Internal";
+    const loadTimer = window.setTimeout(loadScheduleDetails, 0);
+
+    return () => window.clearTimeout(loadTimer);
+  }, [scheduleId]);
 
   function formatDate(value) {
     if (!value) return "-";

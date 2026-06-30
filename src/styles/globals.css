@@ -3271,6 +3271,35 @@ th {
   gap: 10px;
 }
 
+.dashboard-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.dashboard-pagination__controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dashboard-pagination__button {
+  width: 40px;
+  height: 40px;
+  padding: 0;
+}
+
+.dashboard-pagination__page {
+  min-width: 52px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 0.88rem;
+  font-weight: 800;
+}
+
 /* Attendance mobile refinements */
 .attendance-mobile-detail--full {
   grid-column: 1 / -1;

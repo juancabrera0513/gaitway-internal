@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import {
   AlertCircle,
   CalendarCheck,
@@ -26,6 +26,26 @@ const emptyPopup = {
   cancelLabel: "",
   onConfirm: null,
 };
+
+function buildDateTime(dateString, timeString) {
+  if (!dateString || !timeString) return null;
+
+  const [year, month, day] = dateString.split("-").map(Number);
+  const [hour, minute] = timeString.split(":").map(Number);
+
+  return new Date(year, month - 1, day, hour, minute, 0, 0);
+}
+
+function buildDateTimeRange(dateString, startTimeString, endTimeString) {
+  const startAt = buildDateTime(dateString, startTimeString);
+  let endAt = buildDateTime(dateString, endTimeString);
+
+  if (startAt && endAt && endAt <= startAt) {
+    endAt = new Date(endAt.getTime() + 24 * 60 * 60 * 1000);
+  }
+
+  return { startAt, endAt };
+}
 
 function ClockPage() {
   const [participants, setParticipants] = useState([]);
@@ -90,20 +110,6 @@ function ClockPage() {
 
     return validMatches[0] || null;
   }, [todayScheduleMatches]);
-
-  useEffect(() => {
-    document.title = "Clock In / Out | GaitWay Internal";
-    loadData();
-  }, []);
-
-  useEffect(() => {
-    if (!selectedParticipantId) {
-      setTodayScheduleMatches([]);
-      return;
-    }
-
-    loadSchedulesForParticipant(selectedParticipantId);
-  }, [selectedParticipantId]);
 
   async function loadData() {
     setLoading(true);
@@ -240,6 +246,33 @@ function ClockPage() {
     setScheduleLoading(false);
   }
 
+  const loadInitialData = useEffectEvent(loadData);
+  const loadParticipantSchedules = useEffectEvent(loadSchedulesForParticipant);
+
+  useEffect(() => {
+    document.title = "Clock In / Out | GaitWay Internal";
+    const loadTimer = window.setTimeout(loadInitialData, 0);
+
+    return () => window.clearTimeout(loadTimer);
+  }, []);
+
+  useEffect(() => {
+    if (!selectedParticipantId) {
+      const clearTimer = window.setTimeout(() => {
+        setTodayScheduleMatches([]);
+      }, 0);
+
+      return () => window.clearTimeout(clearTimer);
+    }
+
+    const loadTimer = window.setTimeout(
+      () => loadParticipantSchedules(selectedParticipantId),
+      0
+    );
+
+    return () => window.clearTimeout(loadTimer);
+  }, [selectedParticipantId]);
+
   function resetForm() {
     setSelectedParticipantId("");
     setPin("");
@@ -310,29 +343,6 @@ function ClockPage() {
     const nextDay = String(date.getDate()).padStart(2, "0");
 
     return `${nextYear}-${nextMonth}-${nextDay}`;
-  }
-
-  function buildDateTime(dateString, timeString) {
-    if (!dateString || !timeString) return null;
-
-    const [year, month, day] = dateString.split("-").map(Number);
-    const [hour, minute] = timeString.split(":").map(Number);
-
-    return new Date(year, month - 1, day, hour, minute, 0, 0);
-  }
-
-  function buildDateTimeRange(dateString, startTimeString, endTimeString) {
-    const startAt = buildDateTime(dateString, startTimeString);
-    let endAt = buildDateTime(dateString, endTimeString);
-
-    if (startAt && endAt && endAt <= startAt) {
-      endAt = new Date(endAt.getTime() + 24 * 60 * 60 * 1000);
-    }
-
-    return {
-      startAt,
-      endAt,
-    };
   }
 
   function showPopup(options) {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import { Download, RefreshCcw } from "lucide-react";
 import * as XLSX from "xlsx";
 import { supabase } from "../../lib/supabaseClient";
@@ -73,11 +73,6 @@ function ReportsPage() {
   const [happyParticipantFilter, setHappyParticipantFilter] = useState("");
 
   const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    document.title = "Reports | GaitWay Internal";
-    initReports();
-  }, []);
 
   async function initReports() {
     setLoading(true);
@@ -270,6 +265,15 @@ function ReportsPage() {
       setParticipants(participantsResult.data || []);
     }
   }
+
+  const loadInitialReports = useEffectEvent(initReports);
+
+  useEffect(() => {
+    document.title = "Reports | GaitWay Internal";
+    const loadTimer = window.setTimeout(loadInitialReports, 0);
+
+    return () => window.clearTimeout(loadTimer);
+  }, []);
 
   async function refreshReports() {
     setLoading(true);
@@ -502,33 +506,15 @@ function ReportsPage() {
     happyParticipantFilter,
   ]);
 
-  const dailySummary = useMemo(() => buildSummary(dailyRows), [dailyRows]);
-  const weeklySummary = useMemo(() => buildSummary(weeklyRows), [weeklyRows]);
-  const monthlySummary = useMemo(() => buildSummary(monthlyRows), [monthlyRows]);
-  const participantSummary = useMemo(
-    () => buildSummary(participantRows),
-    [participantRows]
-  );
+  const dailySummary = buildSummary(dailyRows);
+  const weeklySummary = buildSummary(weeklyRows);
+  const monthlySummary = buildSummary(monthlyRows);
+  const participantSummary = buildSummary(participantRows);
 
-  const dailyServiceSummary = useMemo(
-    () => buildServiceCategorySummary(dailyRows),
-    [dailyRows]
-  );
-
-  const weeklyServiceSummary = useMemo(
-    () => buildServiceCategorySummary(weeklyRows),
-    [weeklyRows]
-  );
-
-  const monthlyServiceSummary = useMemo(
-    () => buildServiceCategorySummary(monthlyRows),
-    [monthlyRows]
-  );
-
-  const participantServiceSummary = useMemo(
-    () => buildServiceCategorySummary(participantRows),
-    [participantRows]
-  );
+  const dailyServiceSummary = buildServiceCategorySummary(dailyRows);
+  const weeklyServiceSummary = buildServiceCategorySummary(weeklyRows);
+  const monthlyServiceSummary = buildServiceCategorySummary(monthlyRows);
+  const participantServiceSummary = buildServiceCategorySummary(participantRows);
 
   const grantSummary = useMemo(() => {
     const totalHours = filteredGrantRows.reduce(
@@ -552,13 +538,8 @@ function ReportsPage() {
     };
   }, [filteredGrantRows, grantRowsByProgram]);
 
-  const happySummary = useMemo(() => buildHappyScoreSummary(happyRows), [
-    happyRows,
-  ]);
-
-  const happyParticipantComparison = useMemo(() => {
-    return buildHappyParticipantComparison(happyRows);
-  }, [happyRows]);
+  const happySummary = buildHappyScoreSummary(happyRows);
+  const happyParticipantComparison = buildHappyParticipantComparison(happyRows);
 
   function dedupeHappyRowsBySession(rows) {
     const map = new Map();
