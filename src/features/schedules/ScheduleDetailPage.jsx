@@ -685,6 +685,21 @@ function ScheduleDetailPage() {
       return;
     }
 
+    if (copyForm.newDate === schedule.shift_date) {
+      alert("Please choose a different date for the copied schedule.");
+      return;
+    }
+
+    if (!schedule.scheduled_shift_participants?.length) {
+      alert("This schedule has no participants to copy. Add participants first.");
+      return;
+    }
+
+    if (!schedule.scheduled_service_blocks?.length) {
+      alert("This schedule has no service blocks to copy. Add a service block first.");
+      return;
+    }
+
     if (copyForm.copyParticipants) {
       const participantIdsToCopy =
         schedule.scheduled_shift_participants?.map((row) => row.participant_id) || [];
@@ -752,6 +767,7 @@ function ScheduleDetailPage() {
           .insert(participantRowsToCopy);
 
         if (participantsError) {
+          await cleanupCopiedSchedule(newSchedule.id);
           setCopying(false);
           console.error("Error copying participants:", participantsError);
           alert(participantsError.message);
@@ -780,6 +796,7 @@ function ScheduleDetailPage() {
           .insert(serviceBlockRows);
 
         if (serviceBlocksError) {
+          await cleanupCopiedSchedule(newSchedule.id);
           setCopying(false);
           console.error("Error copying service blocks:", serviceBlocksError);
           alert(serviceBlocksError.message);
@@ -791,6 +808,18 @@ function ScheduleDetailPage() {
     setCopying(false);
     closeCopyForm();
     navigate(`/schedules/${newSchedule.id}`);
+  }
+
+  async function cleanupCopiedSchedule(scheduleIdToRemove) {
+    await supabase
+      .from("scheduled_shift_participants")
+      .delete()
+      .eq("scheduled_shift_id", scheduleIdToRemove);
+    await supabase
+      .from("scheduled_service_blocks")
+      .delete()
+      .eq("scheduled_shift_id", scheduleIdToRemove);
+    await supabase.from("scheduled_shifts").delete().eq("id", scheduleIdToRemove);
   }
 
   async function handleDeleteSchedule() {
@@ -920,12 +949,30 @@ function ScheduleDetailPage() {
   }
 
   function addManagedBlock() {
+    const shiftStart = String(schedule?.start_time || "").slice(0, 5);
+    const shiftEnd = String(schedule?.end_time || "").slice(0, 5);
+    const activeBlocks = serviceBlockForms.filter(
+      (block) => !block.markedForDelete
+    );
+    const latestEnd = activeBlocks.reduce(
+      (latest, block) =>
+        block.end_time && block.end_time > latest ? block.end_time : latest,
+      shiftStart
+    );
+
+    if (activeBlocks.length > 0 && latestEnd >= shiftEnd) {
+      alert(
+        "There is no time remaining in the shift. Shorten an existing block before adding another one."
+      );
+      return;
+    }
+
     setServiceBlockForms((current) => [
       ...current,
       {
         ...emptyServiceBlockForm,
-        start_time: String(schedule?.start_time || "").slice(0, 5),
-        end_time: String(schedule?.end_time || "").slice(0, 5),
+        start_time: activeBlocks.length === 0 ? shiftStart : latestEnd,
+        end_time: shiftEnd,
         staff_member_id: schedule?.staff_members?.id || "",
       },
     ]);
@@ -989,6 +1036,36 @@ function ScheduleDetailPage() {
         alert("Service blocks must stay inside the main shift time.");
         return false;
       }
+    }
+
+    const sortedBlocks = [...activeBlocks].sort((a, b) =>
+      a.start_time.localeCompare(b.start_time)
+    );
+
+    for (let index = 1; index < sortedBlocks.length; index += 1) {
+      if (sortedBlocks[index].start_time < sortedBlocks[index - 1].end_time) {
+        alert("Service blocks cannot overlap. Please adjust their times.");
+        return false;
+      }
+    }
+
+    const shiftStart = String(schedule.start_time).slice(0, 5);
+    const shiftEnd = String(schedule.end_time).slice(0, 5);
+    const hasUncoveredTime =
+      sortedBlocks[0].start_time > shiftStart ||
+      sortedBlocks[sortedBlocks.length - 1].end_time < shiftEnd ||
+      sortedBlocks.some(
+        (block, index) =>
+          index > 0 && block.start_time > sortedBlocks[index - 1].end_time
+      );
+
+    if (
+      hasUncoveredTime &&
+      !window.confirm(
+        "There are gaps between the main shift and its service blocks. Time worked in those gaps will appear in Unassigned Hours. Save anyway?"
+      )
+    ) {
+      return false;
     }
 
     return true;
@@ -1202,28 +1279,6 @@ function ScheduleDetailPage() {
                 <label className="checkbox-row">
                   <input
                     type="checkbox"
-                    checked={copyForm.copyParticipants}
-                    onChange={(event) =>
-                      updateCopyField("copyParticipants", event.target.checked)
-                    }
-                  />
-                  <span>Copy participants</span>
-                </label>
-
-                <label className="checkbox-row">
-                  <input
-                    type="checkbox"
-                    checked={copyForm.copyServiceBlocks}
-                    onChange={(event) =>
-                      updateCopyField("copyServiceBlocks", event.target.checked)
-                    }
-                  />
-                  <span>Copy service blocks</span>
-                </label>
-
-                <label className="checkbox-row">
-                  <input
-                    type="checkbox"
                     checked={copyForm.copyBlockStaffAssignments}
                     onChange={(event) =>
                       updateCopyField(
@@ -1232,7 +1287,7 @@ function ScheduleDetailPage() {
                       )
                     }
                   />
-                  <span>Copy staff assignments for service blocks</span>
+                  <span>Keep each service block’s staff assignment</span>
                 </label>
 
                 <label className="checkbox-row">

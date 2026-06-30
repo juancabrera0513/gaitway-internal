@@ -300,11 +300,29 @@ function ScheduleBuilderPage() {
       return;
     }
 
+    if (!form.start_time || !form.end_time) {
+      alert("Choose the main shift start and end times before adding a block.");
+      return;
+    }
+
+    const latestEnd = serviceBlocks.reduce(
+      (latest, block) =>
+        block.end_time && block.end_time > latest ? block.end_time : latest,
+      form.start_time
+    );
+
+    if (serviceBlocks.length > 0 && latestEnd >= form.end_time) {
+      alert(
+        "There is no time remaining in the shift. Shorten an existing block before adding another one."
+      );
+      return;
+    }
+
     setServiceBlocks((current) => [
       ...current,
       {
         ...emptyServiceBlock,
-        start_time: form.start_time,
+        start_time: current.length === 0 ? form.start_time : latestEnd,
         end_time: form.end_time,
         staff_member_id: form.staff_member_id,
       },
@@ -565,6 +583,34 @@ function ScheduleBuilderPage() {
       }
     }
 
+    const sortedBlocks = [...serviceBlocks].sort((a, b) =>
+      a.start_time.localeCompare(b.start_time)
+    );
+
+    for (let index = 1; index < sortedBlocks.length; index += 1) {
+      if (sortedBlocks[index].start_time < sortedBlocks[index - 1].end_time) {
+        alert("Service blocks cannot overlap. Please adjust their times.");
+        return false;
+      }
+    }
+
+    const hasUncoveredTime =
+      sortedBlocks[0].start_time > form.start_time ||
+      sortedBlocks[sortedBlocks.length - 1].end_time < form.end_time ||
+      sortedBlocks.some(
+        (block, index) =>
+          index > 0 && block.start_time > sortedBlocks[index - 1].end_time
+      );
+
+    if (
+      hasUncoveredTime &&
+      !window.confirm(
+        "There are gaps between the main shift and its service blocks. Time worked in those gaps will appear in Unassigned Hours. Save anyway?"
+      )
+    ) {
+      return false;
+    }
+
     return true;
   }
 
@@ -640,6 +686,9 @@ function ScheduleBuilderPage() {
       const participantsSaved = await saveParticipants(targetScheduleId);
 
       if (!participantsSaved) {
+        if (!isEditMode) {
+          await cleanupNewSchedule(targetScheduleId);
+        }
         setSaving(false);
         return;
       }
@@ -647,6 +696,9 @@ function ScheduleBuilderPage() {
       const blocksSaved = await saveServiceBlocks(targetScheduleId);
 
       if (!blocksSaved) {
+        if (!isEditMode) {
+          await cleanupNewSchedule(targetScheduleId);
+        }
         setSaving(false);
         return;
       }
@@ -654,6 +706,18 @@ function ScheduleBuilderPage() {
 
     setSaving(false);
     navigate(`/schedules/${targetScheduleId}`);
+  }
+
+  async function cleanupNewSchedule(targetScheduleId) {
+    await supabase
+      .from("scheduled_shift_participants")
+      .delete()
+      .eq("scheduled_shift_id", targetScheduleId);
+    await supabase
+      .from("scheduled_service_blocks")
+      .delete()
+      .eq("scheduled_shift_id", targetScheduleId);
+    await supabase.from("scheduled_shifts").delete().eq("id", targetScheduleId);
   }
 
   async function saveParticipants(targetScheduleId) {

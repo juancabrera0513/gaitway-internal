@@ -2403,6 +2403,123 @@ th {
 }
 
 /* Unassigned Hours page */
+.allocation-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 18px;
+}
+
+.allocation-summary > div {
+  display: grid;
+  gap: 4px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface-soft);
+}
+
+.allocation-summary span {
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.allocation-summary strong {
+  font-size: 1.25rem;
+}
+
+.allocation-summary__remaining {
+  border-color: #d4a72c !important;
+  background: #fff8df !important;
+}
+
+.allocation-summary__remaining strong {
+  color: #785600;
+}
+
+.allocation-summary__remaining--complete {
+  border-color: #7db88a !important;
+  background: #edf8ef !important;
+}
+
+.allocation-summary__remaining--complete strong {
+  color: var(--primary);
+}
+
+.allocation-list {
+  display: grid;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
+.allocation-card {
+  display: grid;
+  gap: 8px;
+  padding: 11px 12px 12px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface-soft);
+}
+
+.allocation-card__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.allocation-card__header h4 {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.allocation-card__header .btn {
+  min-height: 30px;
+  padding: 4px 8px;
+}
+
+.allocation-card__fields {
+  display: grid;
+  grid-template-columns: minmax(200px, 1.4fr) minmax(150px, 0.65fr) 1fr 1fr;
+  gap: 12px;
+  align-items: end;
+}
+
+.allocation-minutes__input {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.allocation-minutes__input .input {
+  min-width: 0;
+}
+
+.allocation-minutes__input span {
+  color: var(--muted);
+  font-weight: 750;
+  white-space: nowrap;
+}
+
+.allocation-footer {
+  display: grid;
+  grid-template-columns: auto minmax(260px, 1fr);
+  align-items: end;
+  gap: 14px;
+}
+
+.allocation-notes {
+  max-width: 680px;
+  justify-self: end;
+  width: 100%;
+}
+
 .unassigned-hours-list {
   display: grid;
   gap: 14px;
@@ -2463,12 +2580,30 @@ th {
 }
 
 @media (max-width: 900px) {
+  .allocation-card__fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .unassigned-hour-card__details {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
 @media (max-width: 640px) {
+  .allocation-summary,
+  .allocation-card__fields {
+    grid-template-columns: 1fr;
+  }
+
+  .allocation-footer {
+    grid-template-columns: 1fr;
+  }
+
+  .allocation-notes {
+    justify-self: stretch;
+    max-width: none;
+  }
+
   .unassigned-hour-card__main {
     flex-direction: column;
   }

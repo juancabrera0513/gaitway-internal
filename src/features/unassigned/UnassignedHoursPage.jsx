@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CheckCircle, EyeOff, RefreshCcw, Save } from "lucide-react";
+import { CheckCircle, EyeOff, Plus, RefreshCcw, Save, Trash2 } from "lucide-react";
 import { supabase } from "../../lib/supabaseClient";
 import Card from "../../components/ui/Card";
 import Button from "../../components/ui/Button";
@@ -13,11 +13,11 @@ const statusOptions = [
   { value: "all", label: "All" },
 ];
 
-const emptyAssignmentForm = {
+const emptyAllocation = {
   assigned_service_category_id: "",
   assigned_lesson_topic_id: "",
   assigned_staff_member_id: "",
-  notes: "",
+  minutes: "",
 };
 
 function UnassignedHoursPage() {
@@ -29,7 +29,8 @@ function UnassignedHoursPage() {
   const [statusFilter, setStatusFilter] = useState("pending");
   const [dateFilter, setDateFilter] = useState("");
   const [selectedRow, setSelectedRow] = useState(null);
-  const [assignmentForm, setAssignmentForm] = useState(emptyAssignmentForm);
+  const [allocations, setAllocations] = useState([emptyAllocation]);
+  const [assignmentNotes, setAssignmentNotes] = useState("");
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -109,6 +110,12 @@ function UnassignedHoursPage() {
             ),
             staff_members:assigned_staff_member_id (
               full_name
+            ),
+            attendance_service_hours (
+              id,
+              service_categories (
+                name
+              )
             )
           `
           )
@@ -162,27 +169,70 @@ function UnassignedHoursPage() {
     setLoading(false);
   }
 
-  function openAssignment(row) {
+  async function openAssignment(row) {
     setSelectedRow(row);
 
-    setAssignmentForm({
-      assigned_service_category_id: row.assigned_service_category_id || "",
-      assigned_lesson_topic_id: row.assigned_lesson_topic_id || "",
-      assigned_staff_member_id: row.assigned_staff_member_id || "",
-      notes: row.notes || "",
-    });
+    const { data, error } = await supabase
+      .from("attendance_service_hours")
+      .select(
+        "service_category_id, lesson_topic_id, staff_member_id, start_at, end_at, notes"
+      )
+      .eq("unassigned_service_hour_id", row.id)
+      .order("start_at", { ascending: true });
+
+    if (error) {
+      console.error("Error loading service allocations:", error);
+    }
+
+    const existingAllocations = (data || []).map((allocation) => ({
+      assigned_service_category_id: allocation.service_category_id || "",
+      assigned_lesson_topic_id: allocation.lesson_topic_id || "",
+      assigned_staff_member_id: allocation.staff_member_id || "",
+      minutes: String(getMinutesBetween(allocation.start_at, allocation.end_at)),
+    }));
+
+    setAssignmentNotes(data?.[0]?.notes || row.notes || "");
+
+    setAllocations(
+      existingAllocations.length > 0
+        ? existingAllocations
+        : [
+            {
+              ...emptyAllocation,
+              assigned_service_category_id:
+                row.assigned_service_category_id || "",
+              assigned_lesson_topic_id: row.assigned_lesson_topic_id || "",
+              assigned_staff_member_id: row.assigned_staff_member_id || "",
+              minutes: String(getMinutesBetween(row.start_at, row.end_at)),
+            },
+          ]
+    );
   }
 
   function closeAssignment() {
     setSelectedRow(null);
-    setAssignmentForm(emptyAssignmentForm);
+    setAllocations([emptyAllocation]);
+    setAssignmentNotes("");
   }
 
-  function updateAssignmentField(field, value) {
-    setAssignmentForm((current) => ({
-      ...current,
-      [field]: value,
-    }));
+  function updateAllocation(index, field, value) {
+    setAllocations((current) =>
+      current.map((allocation, allocationIndex) =>
+        allocationIndex === index
+          ? { ...allocation, [field]: value }
+          : allocation
+      )
+    );
+  }
+
+  function addAllocation() {
+    setAllocations((current) => [...current, { ...emptyAllocation }]);
+  }
+
+  function removeAllocation(index) {
+    setAllocations((current) =>
+      current.filter((_, allocationIndex) => allocationIndex !== index)
+    );
   }
 
   async function assignUnassignedHour(event) {
@@ -190,8 +240,26 @@ function UnassignedHoursPage() {
 
     if (!selectedRow) return;
 
-    if (!assignmentForm.assigned_service_category_id) {
-      alert("Please select a service category.");
+    const totalMinutes = getMinutesBetween(selectedRow.start_at, selectedRow.end_at);
+    const assignedMinutes = allocations.reduce(
+      (total, allocation) => total + Number(allocation.minutes || 0),
+      0
+    );
+
+    if (
+      allocations.some(
+        (allocation) =>
+          !allocation.assigned_service_category_id ||
+          !Number.isInteger(Number(allocation.minutes)) ||
+          Number(allocation.minutes) <= 0
+      )
+    ) {
+      alert("Each service needs a category and a whole number of minutes.");
+      return;
+    }
+
+    if (assignedMinutes !== totalMinutes) {
+      alert(`Please assign all ${totalMinutes} minutes before saving.`);
       return;
     }
 
@@ -206,12 +274,12 @@ function UnassignedHoursPage() {
       .update({
         status: "assigned",
         assigned_service_category_id:
-          assignmentForm.assigned_service_category_id,
+          allocations[0].assigned_service_category_id,
         assigned_lesson_topic_id:
-          assignmentForm.assigned_lesson_topic_id || null,
+          allocations[0].assigned_lesson_topic_id || null,
         assigned_staff_member_id:
-          assignmentForm.assigned_staff_member_id || null,
-        notes: assignmentForm.notes.trim() || null,
+          allocations[0].assigned_staff_member_id || null,
+        notes: assignmentNotes.trim() || null,
         reviewed_at: new Date().toISOString(),
         reviewed_by: user?.id || null,
       })
@@ -252,19 +320,22 @@ function UnassignedHoursPage() {
       return;
     }
 
-    const { error: insertError } = await supabase
-      .from("attendance_service_hours")
-      .insert({
+    let cursor = new Date(updatedRow.start_at);
+    const serviceHourRows = allocations.map((allocation) => {
+      const startAt = new Date(cursor);
+      cursor = new Date(cursor.getTime() + Number(allocation.minutes) * 60000);
+
+      return {
         attendance_record_id: updatedRow.attendance_record_id,
         scheduled_service_block_id: null,
-        service_category_id: updatedRow.assigned_service_category_id,
-        lesson_topic_id: updatedRow.assigned_lesson_topic_id || null,
-        staff_member_id: updatedRow.assigned_staff_member_id || null,
+        service_category_id: allocation.assigned_service_category_id,
+        lesson_topic_id: allocation.assigned_lesson_topic_id || null,
+        staff_member_id: allocation.assigned_staff_member_id || null,
         service_date: updatedRow.service_date,
-        start_at: updatedRow.start_at,
-        end_at: updatedRow.end_at,
-        hours: updatedRow.hours,
-        notes: updatedRow.notes || null,
+        start_at: startAt.toISOString(),
+        end_at: cursor.toISOString(),
+        hours: Number((Number(allocation.minutes) / 60).toFixed(4)),
+        notes: assignmentNotes.trim() || null,
         unassigned_service_hour_id: updatedRow.id,
         clock_session_id:
           updatedRow.clock_session_id || selectedRow.clock_session_id || null,
@@ -272,8 +343,13 @@ function UnassignedHoursPage() {
         approval_source: "staff_unassigned_review",
         approved_at: new Date().toISOString(),
         approved_by: user?.id || null,
-        review_notes: assignmentForm.notes.trim() || null,
-      });
+        review_notes: assignmentNotes.trim() || null,
+      };
+    });
+
+    const { error: insertError } = await supabase
+      .from("attendance_service_hours")
+      .insert(serviceHourRows);
 
     if (insertError) {
       setSaving(false);
@@ -357,10 +433,6 @@ function UnassignedHoursPage() {
     }).format(date);
   }
 
-  function formatHours(value) {
-    return Number(value || 0).toFixed(2);
-  }
-
   function formatReason(reason) {
     const labels = {
       before_shift: "Before Shift",
@@ -377,6 +449,24 @@ function UnassignedHoursPage() {
     if (status === "ignored") return "warning";
     return "default";
   }
+
+  const availableMinutes = selectedRow
+    ? getMinutesBetween(selectedRow.start_at, selectedRow.end_at)
+    : 0;
+  const assignedMinutes = allocations.reduce(
+    (total, allocation) => total + Number(allocation.minutes || 0),
+    0
+  );
+  const remainingMinutes = availableMinutes - assignedMinutes;
+  const assignmentIsComplete =
+    availableMinutes > 0 &&
+    remainingMinutes === 0 &&
+    allocations.every(
+      (allocation) =>
+        allocation.assigned_service_category_id &&
+        Number.isInteger(Number(allocation.minutes)) &&
+        Number(allocation.minutes) > 0
+    );
 
   return (
     <div className="page">
@@ -447,7 +537,7 @@ function UnassignedHoursPage() {
                   {formatDate(selectedRow.service_date)} ·{" "}
                   {formatTime(selectedRow.start_at)} -{" "}
                   {formatTime(selectedRow.end_at)} ·{" "}
-                  {formatHours(selectedRow.hours)} hrs
+                  {formatDuration(availableMinutes)} total
                 </p>
               </div>
 
@@ -457,80 +547,152 @@ function UnassignedHoursPage() {
             </div>
 
             <form onSubmit={assignUnassignedHour}>
-              <div className="form-grid">
-                <Select
-                  id="assigned-category"
-                  label="Service Category"
-                  value={assignmentForm.assigned_service_category_id}
-                  onChange={(event) =>
-                    updateAssignmentField(
-                      "assigned_service_category_id",
-                      event.target.value
-                    )
-                  }
-                  required
-                >
-                  <option value="">Select category</option>
-                  {serviceCategories.map((category) => (
-                    <option key={category.id} value={category.id}>
-                      {category.name}
-                    </option>
-                  ))}
-                </Select>
-
-                <Select
-                  id="assigned-topic"
-                  label="Lesson Topic / Detail"
-                  value={assignmentForm.assigned_lesson_topic_id}
-                  onChange={(event) =>
-                    updateAssignmentField(
-                      "assigned_lesson_topic_id",
-                      event.target.value
-                    )
+              <div className="allocation-summary">
+                <div>
+                  <span>Available</span>
+                  <strong>{formatDuration(availableMinutes)}</strong>
+                </div>
+                <div>
+                  <span>Assigned</span>
+                  <strong>{formatDuration(assignedMinutes)}</strong>
+                </div>
+                <div
+                  className={
+                    remainingMinutes === 0
+                      ? "allocation-summary__remaining allocation-summary__remaining--complete"
+                      : "allocation-summary__remaining"
                   }
                 >
-                  <option value="">Optional</option>
-                  {lessonTopics.map((topic) => (
-                    <option key={topic.id} value={topic.id}>
-                      {topic.name}
-                    </option>
-                  ))}
-                </Select>
-
-                <Select
-                  id="assigned-staff"
-                  label="Staff / Coach"
-                  value={assignmentForm.assigned_staff_member_id}
-                  onChange={(event) =>
-                    updateAssignmentField(
-                      "assigned_staff_member_id",
-                      event.target.value
-                    )
-                  }
-                >
-                  <option value="">Optional</option>
-                  {staffMembers.map((staff) => (
-                    <option key={staff.id} value={staff.id}>
-                      {staff.full_name}
-                    </option>
-                  ))}
-                </Select>
+                  <span>Remaining</span>
+                  <strong>
+                    {remainingMinutes < 0
+                      ? `${Math.abs(remainingMinutes)} min over`
+                      : formatDuration(remainingMinutes)}
+                  </strong>
+                </div>
               </div>
 
-              <label className="field field--full">
-                <span className="field__label">Notes</span>
-                <textarea
-                  className="input textarea"
-                  value={assignmentForm.notes}
-                  onChange={(event) =>
-                    updateAssignmentField("notes", event.target.value)
-                  }
-                  placeholder="Describe what activity or service was done during this time..."
-                />
-              </label>
+              <div className="allocation-list">
+                {allocations.map((allocation, index) => (
+                  <div className="allocation-card" key={index}>
+                    <div className="allocation-card__header">
+                      <h4>Service {index + 1}</h4>
+                      {allocations.length > 1 && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          onClick={() => removeAllocation(index)}
+                          aria-label={`Remove service ${index + 1}`}
+                        >
+                          <Trash2 size={16} /> Remove
+                        </Button>
+                      )}
+                    </div>
+
+                    <div className="allocation-card__fields">
+                      <Select
+                        id={`assigned-category-${index}`}
+                        label="Service Category"
+                        value={allocation.assigned_service_category_id}
+                        onChange={(event) =>
+                          updateAllocation(
+                            index,
+                            "assigned_service_category_id",
+                            event.target.value
+                          )
+                        }
+                        required
+                      >
+                        <option value="">Select category</option>
+                        {serviceCategories.map((category) => (
+                          <option key={category.id} value={category.id}>
+                            {category.name}
+                          </option>
+                        ))}
+                      </Select>
+
+                      <label className="field allocation-minutes">
+                        <span className="field__label">Duration</span>
+                        <div className="allocation-minutes__input">
+                          <input
+                            className="input"
+                            type="number"
+                            min="1"
+                            step="1"
+                            inputMode="numeric"
+                            value={allocation.minutes}
+                            onChange={(event) =>
+                              updateAllocation(index, "minutes", event.target.value)
+                            }
+                            required
+                          />
+                          <span>minutes</span>
+                        </div>
+                      </label>
+
+                      <Select
+                        id={`assigned-topic-${index}`}
+                        label="Lesson Topic / Detail"
+                        value={allocation.assigned_lesson_topic_id}
+                        onChange={(event) =>
+                          updateAllocation(
+                            index,
+                            "assigned_lesson_topic_id",
+                            event.target.value
+                          )
+                        }
+                      >
+                        <option value="">Optional</option>
+                        {lessonTopics.map((topic) => (
+                          <option key={topic.id} value={topic.id}>
+                            {topic.name}
+                          </option>
+                        ))}
+                      </Select>
+
+                      <Select
+                        id={`assigned-staff-${index}`}
+                        label="Staff / Coach"
+                        value={allocation.assigned_staff_member_id}
+                        onChange={(event) =>
+                          updateAllocation(
+                            index,
+                            "assigned_staff_member_id",
+                            event.target.value
+                          )
+                        }
+                      >
+                        <option value="">Optional</option>
+                        {staffMembers.map((staff) => (
+                          <option key={staff.id} value={staff.id}>
+                            {staff.full_name}
+                          </option>
+                        ))}
+                      </Select>
+                    </div>
+
+                  </div>
+                ))}
+              </div>
+
+              <div className="allocation-footer">
+                <Button type="button" variant="secondary" onClick={addAllocation}>
+                  <Plus size={17} /> Add another service
+                </Button>
+
+                <label className="field allocation-notes">
+                  <span className="field__label">Notes</span>
+                  <input
+                    className="input"
+                    value={assignmentNotes}
+                    onChange={(event) => setAssignmentNotes(event.target.value)}
+                    placeholder="Optional note for this assignment..."
+                  />
+                </label>
+              </div>
 
               <div className="form-actions">
-                <Button type="submit" disabled={saving}>
+                <Button type="submit" disabled={saving || !assignmentIsComplete}>
                   <Save size={17} />
                   {saving ? "Saving..." : "Assign Hours"}
                 </Button>
@@ -598,13 +760,20 @@ function UnassignedHoursPage() {
                 </div>
 
                 <div>
-                  <span>Hours</span>
-                  <strong>{formatHours(row.hours)}</strong>
+                  <span>Duration</span>
+                  <strong>
+                    {formatDuration(getMinutesBetween(row.start_at, row.end_at))}
+                  </strong>
                 </div>
 
                 <div>
-                  <span>Assigned Category</span>
-                  <strong>{row.service_categories?.name || "-"}</strong>
+                  <span>Assigned Services</span>
+                  <strong>
+                    {row.attendance_service_hours?.length > 1
+                      ? `${row.attendance_service_hours.length} services`
+                      : row.attendance_service_hours?.[0]?.service_categories
+                          ?.name || row.service_categories?.name || "-"}
+                  </strong>
                 </div>
               </div>
 
@@ -643,6 +812,24 @@ function UnassignedHoursPage() {
       </Card>
     </div>
   );
+}
+
+function getMinutesBetween(startAt, endAt) {
+  const start = new Date(startAt);
+  const end = new Date(endAt);
+
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return 0;
+  return Math.max(0, Math.round((end.getTime() - start.getTime()) / 60000));
+}
+
+function formatDuration(minutes) {
+  const safeMinutes = Math.max(0, Number(minutes) || 0);
+  const hours = Math.floor(safeMinutes / 60);
+  const remaining = safeMinutes % 60;
+
+  if (hours === 0) return `${remaining} min`;
+  if (remaining === 0) return `${hours} hr`;
+  return `${hours} hr ${remaining} min`;
 }
 
 export default UnassignedHoursPage;
