@@ -120,7 +120,7 @@ export function AuthProvider({ children }) {
         isAdmin,
         isStaff,
         isKioskUser,
-        canAccessInternal: isAuthenticated && isStaff,
+        canAccessInternal: isAuthenticated && isStaff && !isKioskUser,
         canAccessKiosk: isAuthenticated && (isStaff || isKioskUser),
         signOut,
         refreshProfile: () => loadProfile(user?.id),

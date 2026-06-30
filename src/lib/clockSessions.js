@@ -657,7 +657,10 @@ export async function openClockSession({ participantId, happyScoreIn }) {
   };
 }
 
-export async function loadClockSessionReviewOptions(sessionId) {
+export async function loadClockSessionReviewOptions(
+  sessionId,
+  { clockInAtOverride = null, clockOutAtOverride = null } = {}
+) {
   if (!sessionId) {
     return {
       success: false,
@@ -703,21 +706,27 @@ export async function loadClockSessionReviewOptions(sessionId) {
     };
   }
 
-  if (!session.clock_out_at) {
+  const reviewSession = {
+    ...session,
+    clock_in_at: clockInAtOverride || session.clock_in_at,
+    clock_out_at: clockOutAtOverride || session.clock_out_at,
+  };
+
+  if (!reviewSession.clock_out_at) {
     return {
       success: true,
-      session,
+      session: reviewSession,
       schedules: [],
       error: null,
     };
   }
 
-  const schedulesResult = await loadCoveredSchedulesForSession(session);
+  const schedulesResult = await loadCoveredSchedulesForSession(reviewSession);
 
   if (!schedulesResult.success) {
     return {
       success: false,
-      session,
+      session: reviewSession,
       schedules: [],
       error: schedulesResult.error,
     };
@@ -725,7 +734,7 @@ export async function loadClockSessionReviewOptions(sessionId) {
 
   return {
     success: true,
-    session,
+    session: reviewSession,
     schedules: schedulesResult.schedules,
     error: null,
   };
@@ -736,6 +745,9 @@ export async function resolveReviewedClockSession({
   mode,
   selectedScheduleIds = [],
   notes = "",
+  clockInAtOverride = null,
+  clockOutAtOverride = null,
+  happyScoreOutOverride = null,
 }) {
   if (!sessionId) {
     return {
@@ -789,12 +801,40 @@ export async function resolveReviewedClockSession({
     };
   }
 
+  const clockInAt = clockInAtOverride
+    ? new Date(clockInAtOverride)
+    : new Date(currentSession.clock_in_at);
+  const clockOutAt = clockOutAtOverride
+    ? new Date(clockOutAtOverride)
+    : new Date(currentSession.clock_out_at);
+
+  if (
+    Number.isNaN(clockInAt.getTime()) ||
+    Number.isNaN(clockOutAt.getTime()) ||
+    clockOutAt <= clockInAt
+  ) {
+    return {
+      success: false,
+      session: currentSession,
+      attendanceCount: 0,
+      error: new Error("Clock out time must be after clock in time."),
+      code: "invalid_clock_range",
+    };
+  }
+
   const reviewedNotes = notes.trim() || currentSession.notes || null;
+  const reviewedHappyScoreOut =
+    happyScoreOutOverride === null || happyScoreOutOverride === ""
+      ? currentSession.happy_score_out
+      : Number(happyScoreOutOverride);
 
   if (mode === "void") {
     const { data: updatedSession, error: updateError } = await supabase
       .from("participant_clock_sessions")
       .update({
+        clock_in_at: clockInAt.toISOString(),
+        clock_out_at: clockOutAt.toISOString(),
+        happy_score_out: reviewedHappyScoreOut,
         status: "closed",
         close_reason: "voided",
         notes: reviewedNotes,
@@ -815,6 +855,9 @@ export async function resolveReviewedClockSession({
 
   const sessionToProcess = {
     ...currentSession,
+    clock_in_at: clockInAt.toISOString(),
+    clock_out_at: clockOutAt.toISOString(),
+    happy_score_out: reviewedHappyScoreOut,
     notes: reviewedNotes,
   };
 
@@ -822,6 +865,9 @@ export async function resolveReviewedClockSession({
     const { data: updatedSession, error: updateError } = await supabase
       .from("participant_clock_sessions")
       .update({
+        clock_in_at: clockInAt.toISOString(),
+        clock_out_at: clockOutAt.toISOString(),
+        happy_score_out: reviewedHappyScoreOut,
         status: "closed",
         close_reason: "reviewed_as_unassigned",
         notes: reviewedNotes,
@@ -919,6 +965,9 @@ export async function resolveReviewedClockSession({
   const { data: updatedSession, error: updateError } = await supabase
     .from("participant_clock_sessions")
     .update({
+      clock_in_at: clockInAt.toISOString(),
+      clock_out_at: clockOutAt.toISOString(),
+      happy_score_out: reviewedHappyScoreOut,
       status: "closed",
       close_reason: "reviewed_selected_schedules",
       notes: reviewedNotes,

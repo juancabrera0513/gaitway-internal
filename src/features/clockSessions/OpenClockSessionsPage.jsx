@@ -28,6 +28,9 @@ const emptyCloseForm = {
 const emptyReviewForm = {
   mode: "selected_schedules",
   selected_schedule_ids: [],
+  clock_in_at: "",
+  clock_out_at: "",
+  happy_score_out: "",
   notes: "",
 };
 
@@ -145,6 +148,9 @@ function OpenClockSessionsPage() {
     setReviewForm({
       mode: "selected_schedules",
       selected_schedule_ids: [],
+      clock_in_at: toDatetimeLocal(session.clock_in_at),
+      clock_out_at: toDatetimeLocal(session.clock_out_at),
+      happy_score_out: session.happy_score_out ?? "",
       notes: session.notes || "",
     });
 
@@ -173,6 +179,58 @@ function OpenClockSessionsPage() {
     setReviewSession(null);
     setReviewSchedules([]);
     setReviewForm(emptyReviewForm);
+  }
+
+  async function refreshReviewScheduleMatches() {
+    if (!reviewSession) return;
+
+    if (!reviewForm.clock_in_at || !reviewForm.clock_out_at) {
+      alert("Please enter both clock in and clock out times.");
+      return;
+    }
+
+    const clockInAt = fromDatetimeLocal(reviewForm.clock_in_at);
+    const clockOutAt = fromDatetimeLocal(reviewForm.clock_out_at);
+
+    if (new Date(clockOutAt) <= new Date(clockInAt)) {
+      alert("Clock out time must be after clock in time.");
+      return;
+    }
+
+    setReviewLoading(true);
+
+    const result = await loadClockSessionReviewOptions(reviewSession.id, {
+      clockInAtOverride: clockInAt,
+      clockOutAtOverride: clockOutAt,
+    });
+
+    setReviewLoading(false);
+
+    if (!result.success) {
+      console.error("Error refreshing review options:", result.error);
+      alert(result.error?.message || "Unable to refresh schedule matches.");
+      return;
+    }
+
+    setReviewSession(result.session || reviewSession);
+    setReviewSchedules(result.schedules || []);
+    setReviewForm((current) => {
+      const availableIds = new Set(
+        (result.schedules || []).map((schedule) => schedule.scheduled_shift_id)
+      );
+      const selected = current.selected_schedule_ids.filter((id) =>
+        availableIds.has(id)
+      );
+
+      if (selected.length === 0 && (result.schedules || []).length === 1) {
+        selected.push(result.schedules[0].scheduled_shift_id);
+      }
+
+      return {
+        ...current,
+        selected_schedule_ids: selected,
+      };
+    });
   }
 
   function updateCloseField(field, value) {
@@ -267,6 +325,19 @@ function OpenClockSessionsPage() {
       return;
     }
 
+    if (!reviewForm.clock_in_at || !reviewForm.clock_out_at) {
+      alert("Please enter both clock in and clock out times.");
+      return;
+    }
+
+    const reviewedClockInAt = fromDatetimeLocal(reviewForm.clock_in_at);
+    const reviewedClockOutAt = fromDatetimeLocal(reviewForm.clock_out_at);
+
+    if (new Date(reviewedClockOutAt) <= new Date(reviewedClockInAt)) {
+      alert("Clock out time must be after clock in time.");
+      return;
+    }
+
     if (
       (reviewForm.mode === "void" || reviewForm.mode === "unassigned") &&
       !reviewForm.notes.trim()
@@ -290,6 +361,9 @@ function OpenClockSessionsPage() {
       mode: reviewForm.mode,
       selectedScheduleIds: reviewForm.selected_schedule_ids,
       notes: reviewForm.notes,
+      clockInAtOverride: reviewedClockInAt,
+      clockOutAtOverride: reviewedClockOutAt,
+      happyScoreOutOverride: reviewForm.happy_score_out,
     });
 
     setSaving(false);
@@ -440,15 +514,15 @@ function OpenClockSessionsPage() {
 
   function getReviewConsequenceText() {
     if (reviewForm.mode === "selected_schedules") {
-      return "This will create attendance and approved service hours for the selected schedule(s).";
+      return "This will mark attendance and calculate service hours for the selected schedule.";
     }
 
     if (reviewForm.mode === "unassigned") {
-      return "This will send the full clocked time to Unassigned Hours for staff review.";
+      return "This keeps the time worked, but sends the hours to Unassigned Hours so staff can choose the service later.";
     }
 
     if (reviewForm.mode === "void") {
-      return "This will close the session as voided. It will not count toward attendance, service hours, or grant reporting.";
+      return "This removes the session from attendance, service hours, and reports.";
     }
 
     return "";
@@ -567,7 +641,7 @@ function OpenClockSessionsPage() {
           <Card>
             <div className="page__header">
               <div>
-                <p className="eyebrow">Resolve Session</p>
+                <p className="eyebrow">Review Clock Time</p>
                 <h3>{getParticipantName(reviewSession)}</h3>
                 <p className="muted">
                   {formatDateTime(reviewSession.clock_in_at)} -{" "}
@@ -583,7 +657,7 @@ function OpenClockSessionsPage() {
 
             <div className="review-context-box">
               <div>
-                <span>Reason</span>
+                <span>Why it needs review</span>
                 <strong>{formatCloseReason(reviewSession.close_reason)}</strong>
               </div>
 
@@ -618,10 +692,10 @@ function OpenClockSessionsPage() {
                     }
                   >
                     <CheckCircle size={20} />
-                    <strong>Process Selected Schedule(s)</strong>
+                    <strong>Approve for Schedule</strong>
                     <span>
-                      Use this when staff can confirm which schedule should
-                      receive the attendance and service hours.
+                      Use this when the time belongs to one of the listed
+                      schedules.
                     </span>
                   </button>
 
@@ -635,10 +709,10 @@ function OpenClockSessionsPage() {
                     onClick={() => updateReviewField("mode", "unassigned")}
                   >
                     <AlertTriangle size={20} />
-                    <strong>Send Entire Session to Unassigned Hours</strong>
+                    <strong>Send to Unassigned Hours</strong>
                     <span>
-                      Use this when the participant worked, but the time should
-                      be assigned to a service category later.
+                      Use this when the participant worked, but staff should
+                      assign the service category later.
                     </span>
                   </button>
 
@@ -652,30 +726,92 @@ function OpenClockSessionsPage() {
                     onClick={() => updateReviewField("mode", "void")}
                   >
                     <EyeOff size={20} />
-                    <strong>Void Session</strong>
+                    <strong>Do Not Count</strong>
                     <span>
-                      Use only for tests or incorrect clock sessions. Voided
-                      sessions do not count in attendance or grant reporting.
+                      Use this for tests or incorrect clock sessions.
                     </span>
                   </button>
+                </div>
+
+                <div className="review-time-card">
+                  <div className="card-header">
+                    <div>
+                      <h3>Confirm Time</h3>
+                      <p className="muted">
+                        Edit these times if staff confirmed a different clock
+                        in or clock out.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="form-grid">
+                    <Input
+                      id="review-clock-in"
+                      label="Clock In"
+                      type="datetime-local"
+                      value={reviewForm.clock_in_at}
+                      onChange={(event) =>
+                        updateReviewField("clock_in_at", event.target.value)
+                      }
+                      required
+                    />
+
+                    <Input
+                      id="review-clock-out"
+                      label="Clock Out"
+                      type="datetime-local"
+                      value={reviewForm.clock_out_at}
+                      onChange={(event) =>
+                        updateReviewField("clock_out_at", event.target.value)
+                      }
+                      required
+                    />
+
+                    <Select
+                      id="review-happy-score-out"
+                      label="Happy Score Out"
+                      value={reviewForm.happy_score_out}
+                      onChange={(event) =>
+                        updateReviewField("happy_score_out", event.target.value)
+                      }
+                    >
+                      <option value="">None</option>
+                      {Array.from({ length: 10 }, (_, index) => (
+                        <option key={index + 1} value={index + 1}>
+                          {index + 1}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+
+                  <div className="form-actions">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={refreshReviewScheduleMatches}
+                      disabled={reviewLoading || saving}
+                    >
+                      <RefreshCcw size={17} />
+                      {reviewLoading ? "Checking..." : "Refresh Schedule Matches"}
+                    </Button>
+                  </div>
                 </div>
 
                 {reviewForm.mode === "selected_schedules" && (
                   <div className="review-schedule-list">
                     <div className="card-header">
                       <div>
-                        <h3>Covered Schedules</h3>
+                        <h3>Matching Schedules</h3>
                         <p className="muted">
-                          Select only the schedule that should receive this time.
-                          Consecutive schedules are okay. Overlapping schedules
-                          should not both be selected.
+                          Select the schedule that should receive attendance and
+                          service hours. If you edit the time, refresh matches.
                         </p>
                       </div>
                     </div>
 
                     {reviewSchedules.length === 0 ? (
                       <div className="empty-state">
-                        <p>No covered schedules were found.</p>
+                        <p>No matching schedules were found for this time.</p>
                       </div>
                     ) : (
                       reviewSchedules.map((schedule) => {
@@ -719,7 +855,7 @@ function OpenClockSessionsPage() {
                       : "review-consequence"
                   }
                 >
-                  <strong>Before you continue:</strong>
+                  <strong>What happens next</strong>
                   <span>{getReviewConsequenceText()}</span>
                 </div>
 
@@ -727,8 +863,8 @@ function OpenClockSessionsPage() {
                   <span className="field__label">
                     {reviewForm.mode === "void" ||
                     reviewForm.mode === "unassigned"
-                      ? "Review Note Required"
-                      : "Review Note"}
+                      ? "Note Required"
+                      : "Note"}
                   </span>
                   <textarea
                     className="input textarea"
@@ -739,7 +875,7 @@ function OpenClockSessionsPage() {
                     placeholder={
                       reviewForm.mode === "void"
                         ? "Example: Test clock session."
-                        : "Example: Staff confirmed the correct schedule."
+                        : "Example: Staff confirmed the time and schedule."
                     }
                     required={
                       reviewForm.mode === "void" ||
@@ -755,7 +891,7 @@ function OpenClockSessionsPage() {
                     variant={reviewForm.mode === "void" ? "danger" : "primary"}
                   >
                     <Save size={17} />
-                    {saving ? "Processing..." : "Resolve Session"}
+                    {saving ? "Saving..." : "Save Review"}
                   </Button>
 
                   <Button type="button" variant="secondary" onClick={closeReviewForm}>
