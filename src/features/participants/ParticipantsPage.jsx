@@ -33,6 +33,7 @@ const emptyForm = {
   address: "",
   emergency_contact_name: "",
   emergency_contact_phone: "",
+  include_in_grant_reporting: true,
   notes: "",
 };
 
@@ -100,6 +101,7 @@ function ParticipantsPage() {
           address,
           emergency_contact_name,
           emergency_contact_phone,
+          include_in_grant_reporting,
           notes,
           status,
           program_id,
@@ -231,6 +233,8 @@ function ParticipantsPage() {
       address: participant.address || "",
       emergency_contact_name: participant.emergency_contact_name || "",
       emergency_contact_phone: participant.emergency_contact_phone || "",
+      include_in_grant_reporting:
+        participant.include_in_grant_reporting !== false,
       notes: participant.notes || "",
     });
 
@@ -320,6 +324,7 @@ function ParticipantsPage() {
       address: form.address.trim() || null,
       emergency_contact_name: form.emergency_contact_name.trim() || null,
       emergency_contact_phone: form.emergency_contact_phone.trim() || null,
+      include_in_grant_reporting: form.include_in_grant_reporting,
       notes: form.notes.trim() || null,
       status: "active",
     };
@@ -345,6 +350,7 @@ function ParticipantsPage() {
             address,
             emergency_contact_name,
             emergency_contact_phone,
+            include_in_grant_reporting,
             notes,
             status,
             program_id,
@@ -374,6 +380,7 @@ function ParticipantsPage() {
             address,
             emergency_contact_name,
             emergency_contact_phone,
+            include_in_grant_reporting,
             notes,
             status,
             program_id,
@@ -724,6 +731,24 @@ function ParticipantsPage() {
                 />
               </div>
 
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={form.include_in_grant_reporting}
+                  onChange={(event) =>
+                    updateField(
+                      "include_in_grant_reporting",
+                      event.target.checked
+                    )
+                  }
+                />
+                Include in Grant Reporting
+              </label>
+              <p className="muted">
+                Uncheck this for participants who should remain in the system
+                but must be excluded from grant reports.
+              </p>
+
               <label className="field field--full">
                 <span className="field__label">Notes</span>
                 <textarea
@@ -817,6 +842,21 @@ function ParticipantsPage() {
                     <span>Status</span>
                     <Badge variant={getStatusVariant(selectedParticipant.status)}>
                       {formatStatusLabel(selectedParticipant.status)}
+                    </Badge>
+                  </div>
+
+                  <div>
+                    <span>Grant Reporting</span>
+                    <Badge
+                      variant={
+                        selectedParticipant.include_in_grant_reporting !== false
+                          ? "success"
+                          : "warning"
+                      }
+                    >
+                      {selectedParticipant.include_in_grant_reporting !== false
+                        ? "Included"
+                        : "Excluded"}
                     </Badge>
                   </div>
 
@@ -1001,6 +1041,7 @@ function ParticipantsPage() {
                 <th>Age</th>
                 <th>Started</th>
                 <th>Zip Code</th>
+                <th>Grant Reporting</th>
                 <th>Status</th>
                 <th>Actions</th>
               </tr>
@@ -1009,7 +1050,7 @@ function ParticipantsPage() {
             <tbody>
               {!loading && filteredParticipants.length === 0 && (
                 <tr>
-                  <td colSpan="8" className="empty-cell">
+                  <td colSpan="9" className="empty-cell">
                     No participants found.
                   </td>
                 </tr>
@@ -1032,6 +1073,20 @@ function ParticipantsPage() {
                   <td>{formatDate(participant.start_date)}</td>
 
                   <td>{participant.zip_code || "-"}</td>
+
+                  <td>
+                    <Badge
+                      variant={
+                        participant.include_in_grant_reporting !== false
+                          ? "success"
+                          : "warning"
+                      }
+                    >
+                      {participant.include_in_grant_reporting !== false
+                        ? "Included"
+                        : "Excluded"}
+                    </Badge>
+                  </td>
 
                   <td>
                     <Badge variant={getStatusVariant(participant.status)}>
@@ -1131,6 +1186,21 @@ function ParticipantsPage() {
                 <div className="participant-mobile-detail">
                   <span>Zip Code</span>
                   <strong>{participant.zip_code || "-"}</strong>
+                </div>
+
+                <div className="participant-mobile-detail">
+                  <span>Grant Reporting</span>
+                  <Badge
+                    variant={
+                      participant.include_in_grant_reporting !== false
+                        ? "success"
+                        : "warning"
+                    }
+                  >
+                    {participant.include_in_grant_reporting !== false
+                      ? "Included"
+                      : "Excluded"}
+                  </Badge>
                 </div>
 
                 <div className="participant-mobile-detail">

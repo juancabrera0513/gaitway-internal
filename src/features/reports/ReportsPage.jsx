@@ -112,6 +112,7 @@ function ReportsPage() {
             age,
             date_of_birth,
             zip_code,
+            include_in_grant_reporting,
             programs (
               id,
               name
@@ -199,6 +200,7 @@ function ReportsPage() {
               age,
               date_of_birth,
               zip_code,
+              include_in_grant_reporting,
               programs (
                 id,
                 name
@@ -347,7 +349,13 @@ function ReportsPage() {
   ]);
 
   const normalizedGrantRows = useMemo(() => {
-    return serviceRows.map((row) => {
+    return serviceRows
+      .filter(
+        (row) =>
+          row.attendance_records?.participants
+            ?.include_in_grant_reporting !== false
+      )
+      .map((row) => {
       const attendance = row.attendance_records;
       const participant = attendance?.participants;
       const program = participant?.programs;
@@ -387,7 +395,7 @@ function ReportsPage() {
         approval_source: row.approval_source || "",
         notes: row.notes || "",
       };
-    });
+      });
   }, [serviceRows]);
 
   const filteredGrantRows = useMemo(() => {
@@ -1956,7 +1964,8 @@ function ReportsPage() {
                 <p className="eyebrow">Grant Export</p>
                 <h3>Grant Template</h3>
                 <p className="muted">
-                  Downloads one Excel file for the selected filters.
+                  Downloads one Excel file for the selected filters. Participants
+                  marked as excluded from grant reporting are omitted.
                 </p>
               </div>
 
