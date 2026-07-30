@@ -40,6 +40,8 @@ const GRANT_COLUMN_WIDTHS = [
   { wch: 20 },
 ];
 
+const REPORT_PAGE_SIZE = 25;
+
 function ReportsPage() {
   const [activeTab, setActiveTab] = useState("monthly");
   const [attendanceRows, setAttendanceRows] = useState([]);
@@ -73,6 +75,7 @@ function ReportsPage() {
   const [happyParticipantFilter, setHappyParticipantFilter] = useState("");
 
   const [loading, setLoading] = useState(true);
+  const [reportPage, setReportPage] = useState(1);
 
   async function initReports() {
     setLoading(true);
@@ -849,7 +852,9 @@ function ReportsPage() {
 
   function exportGrantExcel() {
     if (grantExportRows.length === 0) {
-      alert("There is no approved grant data to export.");
+      alert(
+        "There is no grant report information to download for the selected dates and filters."
+      );
       return;
     }
 
@@ -966,7 +971,7 @@ function ReportsPage() {
       "Clock In": row.clock_in_at ? formatTime(row.clock_in_at) : "",
       "Clock Out": row.clock_out_at ? formatTime(row.clock_out_at) : "",
       "Attendance Hours": calculateHours(row.clock_in_at, row.clock_out_at),
-      "Approved Service Hours": getReportableServiceHours(row),
+      "Service Hours": getReportableServiceHours(row),
       "Happy Score In": row.happy_score_in ?? "",
       "Happy Score Out": row.happy_score_out ?? "",
       Status: formatStatusLabel(row.status),
@@ -1148,6 +1153,56 @@ function ReportsPage() {
     return `${year}-${month}-${day}`;
   }
 
+  function getPaginatedRows(rows) {
+    const startIndex = (reportPage - 1) * REPORT_PAGE_SIZE;
+    return rows.slice(startIndex, startIndex + REPORT_PAGE_SIZE);
+  }
+
+  function updateReportFilter(setter, value) {
+    setReportPage(1);
+    setter(value);
+  }
+
+  function renderPagination(totalRows) {
+    if (totalRows <= REPORT_PAGE_SIZE) return null;
+
+    const totalPages = Math.ceil(totalRows / REPORT_PAGE_SIZE);
+    const firstResult = (reportPage - 1) * REPORT_PAGE_SIZE + 1;
+    const lastResult = Math.min(reportPage * REPORT_PAGE_SIZE, totalRows);
+
+    return (
+      <div className="reports-pagination">
+        <p className="muted">
+          Showing {firstResult}-{lastResult} of {totalRows}
+        </p>
+
+        <div className="pagination-actions">
+          <Button
+            variant="secondary"
+            onClick={() => setReportPage((page) => Math.max(1, page - 1))}
+            disabled={reportPage === 1}
+          >
+            Previous
+          </Button>
+
+          <span>
+            Page {reportPage} of {totalPages}
+          </span>
+
+          <Button
+            variant="secondary"
+            onClick={() =>
+              setReportPage((page) => Math.min(totalPages, page + 1))
+            }
+            disabled={reportPage === totalPages}
+          >
+            Next
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
   function renderSummaryCards(summary) {
     return (
       <div className="stats-grid reports-stats-grid">
@@ -1164,7 +1219,7 @@ function ReportsPage() {
         </Card>
 
         <Card>
-          <p className="stat__label">Approved Service Hours</p>
+          <p className="stat__label">Service Hours</p>
           <h3 className="stat__value">
             {formatHours(summary.totalServiceHours)}
           </h3>
@@ -1208,7 +1263,7 @@ function ReportsPage() {
       return (
         <Card>
           <h3>Service Summary</h3>
-          <p className="muted">No approved service hours for this range.</p>
+          <p className="muted">No service hours were found for this date range.</p>
         </Card>
       );
     }
@@ -1218,7 +1273,7 @@ function ReportsPage() {
         <div className="card-header">
           <div>
             <h3>Service Summary</h3>
-            <p className="muted">Approved service hours by category.</p>
+            <p className="muted">Service hours organized by category.</p>
           </div>
         </div>
 
@@ -1235,6 +1290,8 @@ function ReportsPage() {
   }
 
   function renderAttendanceTable(rows) {
+    const paginatedRows = getPaginatedRows(rows);
+
     return (
       <Card>
         <div className="card-header">
@@ -1256,7 +1313,7 @@ function ReportsPage() {
                 <th>Clock In</th>
                 <th>Clock Out</th>
                 <th>Attendance Hours</th>
-                <th>Approved Service Hours</th>
+                <th>Service Hours</th>
                 <th>Happy Scores</th>
                 <th>Status</th>
               </tr>
@@ -1271,7 +1328,7 @@ function ReportsPage() {
                 </tr>
               )}
 
-              {rows.map((row) => (
+              {paginatedRows.map((row) => (
                 <tr key={row.id}>
                   <td>{formatDate(row.attendance_date)}</td>
 
@@ -1326,7 +1383,7 @@ function ReportsPage() {
             </div>
           )}
 
-          {rows.map((row) => (
+          {paginatedRows.map((row) => (
             <details className="report-mobile-card" key={row.id}>
               <summary>
                 <div className="report-mobile-card__top">
@@ -1369,7 +1426,7 @@ function ReportsPage() {
                 </div>
 
                 <div className="report-mobile-detail">
-                  <span>Approved Service Hours</span>
+                  <span>Service Hours</span>
                   <strong>{formatHours(getReportableServiceHours(row))}</strong>
                 </div>
 
@@ -1384,21 +1441,30 @@ function ReportsPage() {
             </details>
           ))}
         </div>
+
+        {renderPagination(rows.length)}
       </Card>
     );
   }
 
   function renderGrantPreview() {
+    const paginatedGroups = groupRowsByProgram(
+      getPaginatedRows(filteredGrantRows)
+    );
+
     return (
       <>
         {grantRowsByProgram.length === 0 && (
           <Card>
             <h3>Grant Preview</h3>
-            <p className="muted">No approved grant data found.</p>
+            <p className="muted">
+              No grant report information was found for the selected dates and
+              filters.
+            </p>
           </Card>
         )}
 
-        {grantRowsByProgram.map((group) => {
+        {paginatedGroups.map((group) => {
           const totalHours = group.rows.reduce(
             (sum, row) => sum + Number(row.lesson_hours_units || 0),
             0
@@ -1411,7 +1477,7 @@ function ReportsPage() {
                   <p className="eyebrow">Program Preview</p>
                   <h3>{group.program}</h3>
                   <p className="muted">
-                    {group.rows.length} row(s) · {formatHours(totalHours)} approved hours
+                    {group.rows.length} entries · {formatHours(totalHours)} hours
                   </p>
                 </div>
               </div>
@@ -1496,11 +1562,17 @@ function ReportsPage() {
             </Card>
           );
         })}
+
+        {renderPagination(filteredGrantRows.length)}
       </>
     );
   }
 
   function renderHappyScoresTab() {
+    const paginatedComparison = getPaginatedRows(
+      happyParticipantComparison
+    );
+
     return (
       <>
         <Card>
@@ -1522,7 +1594,9 @@ function ReportsPage() {
               id="happy-range"
               label="Report Type"
               value={happyRange}
-              onChange={(event) => setHappyRange(event.target.value)}
+              onChange={(event) =>
+                updateReportFilter(setHappyRange, event.target.value)
+              }
             >
               <option value="daily">Daily</option>
               <option value="weekly">Weekly</option>
@@ -1535,7 +1609,9 @@ function ReportsPage() {
                 label="Date"
                 type="date"
                 value={happyDate}
-                onChange={(event) => setHappyDate(event.target.value)}
+                onChange={(event) =>
+                  updateReportFilter(setHappyDate, event.target.value)
+                }
               />
             )}
 
@@ -1546,7 +1622,10 @@ function ReportsPage() {
                 type="date"
                 value={happyWeekStart}
                 onChange={(event) =>
-                  setHappyWeekStart(getStartOfWeek(event.target.value))
+                  updateReportFilter(
+                    setHappyWeekStart,
+                    getStartOfWeek(event.target.value)
+                  )
                 }
               />
             )}
@@ -1557,7 +1636,9 @@ function ReportsPage() {
                 label="Month"
                 type="month"
                 value={happyMonthValue}
-                onChange={(event) => setHappyMonthValue(event.target.value)}
+                onChange={(event) =>
+                  updateReportFilter(setHappyMonthValue, event.target.value)
+                }
               />
             )}
 
@@ -1565,7 +1646,9 @@ function ReportsPage() {
               id="happy-program"
               label="Program"
               value={happyProgramFilter}
-              onChange={(event) => setHappyProgramFilter(event.target.value)}
+              onChange={(event) =>
+                updateReportFilter(setHappyProgramFilter, event.target.value)
+              }
             >
               <option value="">All programs</option>
               {programs.map((program) => (
@@ -1579,7 +1662,12 @@ function ReportsPage() {
               id="happy-participant"
               label="Participant"
               value={happyParticipantFilter}
-              onChange={(event) => setHappyParticipantFilter(event.target.value)}
+              onChange={(event) =>
+                updateReportFilter(
+                  setHappyParticipantFilter,
+                  event.target.value
+                )
+              }
             >
               <option value="">All participants</option>
               {participants.map((participant) => (
@@ -1660,7 +1748,7 @@ function ReportsPage() {
                   </tr>
                 )}
 
-                {happyParticipantComparison.map((row) => (
+                {paginatedComparison.map((row) => (
                   <tr key={row.id}>
                     <td>
                       <strong>{row.clientId}</strong>
@@ -1690,7 +1778,7 @@ function ReportsPage() {
               </div>
             )}
 
-            {happyParticipantComparison.map((row) => (
+            {paginatedComparison.map((row) => (
               <div key={row.id} className="report-mobile-card report-mobile-card--static">
                 <div className="report-mobile-card__top">
                   <div className="report-mobile-card__name">
@@ -1732,6 +1820,8 @@ function ReportsPage() {
               </div>
             ))}
           </div>
+
+          {renderPagination(happyParticipantComparison.length)}
         </Card>
       </>
     );
@@ -1759,7 +1849,9 @@ function ReportsPage() {
               id="participant-report"
               label="Participant"
               value={participantReportId}
-              onChange={(event) => setParticipantReportId(event.target.value)}
+              onChange={(event) =>
+                updateReportFilter(setParticipantReportId, event.target.value)
+              }
             >
               <option value="">All participants</option>
               {participants.map((participant) => (
@@ -1775,7 +1867,9 @@ function ReportsPage() {
               label="Start Date"
               type="date"
               value={participantStartDate}
-              onChange={(event) => setParticipantStartDate(event.target.value)}
+              onChange={(event) =>
+                updateReportFilter(setParticipantStartDate, event.target.value)
+              }
             />
 
             <Input
@@ -1783,7 +1877,9 @@ function ReportsPage() {
               label="End Date"
               type="date"
               value={participantEndDate}
-              onChange={(event) => setParticipantEndDate(event.target.value)}
+              onChange={(event) =>
+                updateReportFilter(setParticipantEndDate, event.target.value)
+              }
             />
           </div>
         </Card>
@@ -1820,7 +1916,7 @@ function ReportsPage() {
                   ? "report-tab report-tab--active"
                   : "report-tab"
               }
-              onClick={() => setActiveTab(tab.id)}
+              onClick={() => updateReportFilter(setActiveTab, tab.id)}
             >
               {tab.label}
             </button>
@@ -1849,7 +1945,9 @@ function ReportsPage() {
                 label="Date"
                 type="date"
                 value={selectedDate}
-                onChange={(event) => setSelectedDate(event.target.value)}
+                onChange={(event) =>
+                  updateReportFilter(setSelectedDate, event.target.value)
+                }
               />
             </div>
           </Card>
@@ -1885,7 +1983,10 @@ function ReportsPage() {
                 type="date"
                 value={weekStart}
                 onChange={(event) =>
-                  setWeekStart(getStartOfWeek(event.target.value))
+                  updateReportFilter(
+                    setWeekStart,
+                    getStartOfWeek(event.target.value)
+                  )
                 }
               />
             </div>
@@ -1922,7 +2023,9 @@ function ReportsPage() {
                 label="Month"
                 type="month"
                 value={monthValue}
-                onChange={(event) => setMonthValue(event.target.value)}
+                onChange={(event) =>
+                  updateReportFilter(setMonthValue, event.target.value)
+                }
               />
             </div>
           </Card>
@@ -1939,12 +2042,12 @@ function ReportsPage() {
         <>
           <div className="stats-grid reports-stats-grid">
             <Card>
-              <p className="stat__label">Approved Grant Rows</p>
+              <p className="stat__label">Report Entries</p>
               <h3 className="stat__value">{grantSummary.totalRows}</h3>
             </Card>
 
             <Card>
-              <p className="stat__label">Approved Service Hours</p>
+              <p className="stat__label">Service Hours</p>
               <h3 className="stat__value">
                 {formatHours(grantSummary.totalHours)}
               </h3>
@@ -1964,8 +2067,9 @@ function ReportsPage() {
                 <p className="eyebrow">Grant Export</p>
                 <h3>Grant Template</h3>
                 <p className="muted">
-                  Downloads one Excel file for the selected filters. Participants
-                  marked as excluded from grant reporting are omitted.
+                  Your Excel file will include the dates, program, and service
+                  category selected below. Participants excluded from grant
+                  reporting will not appear.
                 </p>
               </div>
 
@@ -1981,7 +2085,9 @@ function ReportsPage() {
                 label="Start Date"
                 type="date"
                 value={grantStartDate}
-                onChange={(event) => setGrantStartDate(event.target.value)}
+                onChange={(event) =>
+                  updateReportFilter(setGrantStartDate, event.target.value)
+                }
               />
 
               <Input
@@ -1989,14 +2095,18 @@ function ReportsPage() {
                 label="End Date"
                 type="date"
                 value={grantEndDate}
-                onChange={(event) => setGrantEndDate(event.target.value)}
+                onChange={(event) =>
+                  updateReportFilter(setGrantEndDate, event.target.value)
+                }
               />
 
               <Select
                 id="grant-program"
                 label="Program"
                 value={programFilter}
-                onChange={(event) => setProgramFilter(event.target.value)}
+                onChange={(event) =>
+                  updateReportFilter(setProgramFilter, event.target.value)
+                }
               >
                 <option value="">All programs</option>
                 {programs.map((program) => (
@@ -2010,7 +2120,9 @@ function ReportsPage() {
                 id="grant-category"
                 label="Service Category"
                 value={categoryFilter}
-                onChange={(event) => setCategoryFilter(event.target.value)}
+                onChange={(event) =>
+                  updateReportFilter(setCategoryFilter, event.target.value)
+                }
               >
                 <option value="">All categories</option>
                 {serviceCategories.map((category) => (
@@ -2022,7 +2134,7 @@ function ReportsPage() {
             </div>
 
             <p className="muted">
-              Choose a program to preview and download that program only, or leave it set to all programs.
+              Select a program, or choose All programs to include everyone.
             </p>
           </Card>
 

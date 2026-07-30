@@ -648,7 +648,7 @@ function ParticipantsPage() {
 
                 <Input
                   id="calculated-age"
-                  label="Calculated Age"
+                  label="Age"
                   value={formAge}
                   readOnly
                 />
@@ -745,8 +745,8 @@ function ParticipantsPage() {
                 Include in Grant Reporting
               </label>
               <p className="muted">
-                Uncheck this for participants who should remain in the system
-                but must be excluded from grant reports.
+                Turn this off if the participant should not appear in grant
+                reports. Their attendance and hours will still be saved.
               </p>
 
               <label className="field field--full">
@@ -755,7 +755,7 @@ function ParticipantsPage() {
                   className="input textarea"
                   value={form.notes}
                   onChange={(event) => updateField("notes", event.target.value)}
-                  placeholder="Optional internal notes..."
+                  placeholder="Optional notes..."
                 />
               </label>
 
@@ -903,7 +903,7 @@ function ParticipantsPage() {
 
                 <div className="section-divider"></div>
 
-                <p className="eyebrow">Internal Notes</p>
+                <p className="eyebrow">Notes</p>
                 <p className="muted">
                   {selectedParticipant.notes || "No notes added."}
                 </p>

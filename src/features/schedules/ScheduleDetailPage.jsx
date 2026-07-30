@@ -1459,8 +1459,8 @@ function ScheduleDetailPage() {
                 <p className="eyebrow">Service Blocks</p>
                 <h3>Manage Service Blocks</h3>
                 <p className="muted">
-                  Update the service blocks for this schedule. After saving, the
-                  service hours for existing attendance records will be refreshed.
+                  Edit the activities and times for this schedule. Saving your
+                  changes will also update the related service hours.
                 </p>
               </div>
 
@@ -1658,8 +1658,8 @@ function ScheduleDetailPage() {
             <p className="eyebrow">Service Summary</p>
             <h3>Service Hours</h3>
             <p className="muted">
-              These totals show the service hours calculated for this schedule
-              based on participant attendance and assigned service blocks.
+              These totals are based on the time participants attended each
+              scheduled service.
             </p>
           </div>
 
@@ -1851,7 +1851,7 @@ function ScheduleDetailPage() {
             <p className="eyebrow">Attendance</p>
             <h3>Attendance Records</h3>
             <p className="muted">
-              Clock-in and clock-out records connected to this schedule.
+              See when participants clocked in and out for this schedule.
             </p>
           </div>
 

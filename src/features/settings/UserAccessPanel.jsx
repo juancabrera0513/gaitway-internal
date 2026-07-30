@@ -153,11 +153,10 @@ function UserAccessPanel() {
       <Card>
         <div className="card-header">
           <div>
-            <p className="eyebrow">Restricted Access</p>
+            <p className="eyebrow">User Access</p>
             <h3>Invite System User</h3>
             <p className="muted">
-              Send a secure invitation that lets a staff member create their
-              password and sign in.
+              Invite a staff member to create a password and access GaitWay.
             </p>
           </div>
           <ShieldCheck size={28} />
@@ -211,7 +210,8 @@ function UserAccessPanel() {
           <div>
             <h3>System Users</h3>
             <p className="muted">
-              Revoke or restore login access without deleting historical data.
+              Manage who can access GaitWay. Removing access will not delete
+              their information.
             </p>
           </div>
 

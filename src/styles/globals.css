@@ -3406,6 +3406,27 @@ th {
   gap: 10px;
 }
 
+.reports-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.reports-pagination .pagination-actions {
+  align-items: center;
+}
+
+@media (max-width: 720px) {
+  .reports-pagination {
+    align-items: stretch;
+    flex-direction: column;
+  }
+}
+
 .dashboard-pagination {
   display: flex;
   align-items: center;

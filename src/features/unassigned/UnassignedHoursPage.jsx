@@ -355,7 +355,7 @@ function UnassignedHoursPage() {
       setSaving(false);
       console.error("Error creating assigned service hour:", insertError);
       alert(
-        "The unassigned hour was updated, but the reportable service hour could not be created."
+        "The changes were saved, but the service hours could not be added to reports. Please try again."
       );
       return;
     }
@@ -367,7 +367,7 @@ function UnassignedHoursPage() {
 
   async function ignoreUnassignedHour(row) {
     const confirmed = window.confirm(
-      "Ignore this unassigned hour? It will not be included as reportable service time."
+      "Remove these hours from reports? The attendance record will remain saved."
     );
 
     if (!confirmed) return;

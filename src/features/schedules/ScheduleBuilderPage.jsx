@@ -999,7 +999,7 @@ function ScheduleBuilderPage() {
           </div>
 
           <label className="field field--full">
-            <span className="field__label">Internal Notes</span>
+            <span className="field__label">Notes</span>
             <textarea
               className="input textarea"
               value={form.notes}

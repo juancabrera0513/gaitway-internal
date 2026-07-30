@@ -73,7 +73,7 @@ function LoginPage() {
         </div>
 
         <p className="muted">
-          Access the internal attendance, scheduling, and reporting system.
+          Sign in to manage attendance, schedules, and reports.
         </p>
 
         {formError && <div className="form-error">{formError}</div>}

@@ -308,7 +308,7 @@ function OpenClockSessionsPage() {
     if (result.needsReview) {
       alert("Session was closed, but it needs review.");
     } else {
-      alert("Session closed and hours processed successfully.");
+      alert("The participant was clocked out and their hours were saved.");
     }
   }
 
@@ -382,7 +382,7 @@ function OpenClockSessionsPage() {
     } else if (reviewForm.mode === "unassigned") {
       alert("Session sent to Unassigned Hours successfully.");
     } else {
-      alert("Session reviewed and processed successfully.");
+      alert("The attendance was reviewed and saved.");
     }
   }
 
