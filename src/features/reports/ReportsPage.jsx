@@ -104,6 +104,7 @@ function ReportsPage() {
           happy_score_out,
           status,
           manually_adjusted,
+          manual_schedule_name,
           participants (
             participant_code,
             first_name,
@@ -190,6 +191,7 @@ function ReportsPage() {
             happy_score_out,
             status,
             manually_adjusted,
+            manual_schedule_name,
             participants (
               participant_code,
               first_name,
@@ -365,7 +367,10 @@ function ReportsPage() {
         zip_code: participant?.zip_code || "",
         program_id: program?.id || "",
         program: program?.name || "No Program",
-        schedule_title: attendance?.scheduled_shifts?.title || "",
+        schedule_title:
+          attendance?.scheduled_shifts?.title ||
+          attendance?.manual_schedule_name ||
+          "",
         date_of_lesson: row.service_date,
         start_at: row.start_at,
         end_at: row.end_at,
@@ -899,7 +904,10 @@ function ReportsPage() {
           row.participants?.last_name || ""
         }`.trim(),
         Program: row.participants?.programs?.name || "",
-        Schedule: row.scheduled_shifts?.title || "Unscheduled / Make-Up Shift",
+        Schedule:
+          row.scheduled_shifts?.title ||
+          row.manual_schedule_name ||
+          "Unscheduled / Make-Up Shift",
         "Happy Score In": happyIn,
         "Happy Score Out": happyOut,
         Change: change,
@@ -943,7 +951,10 @@ function ReportsPage() {
         row.participants?.last_name || ""
       }`.trim(),
       Program: row.participants?.programs?.name || "",
-      Schedule: row.scheduled_shifts?.title || "Unscheduled / Make-Up Shift",
+      Schedule:
+        row.scheduled_shifts?.title ||
+        row.manual_schedule_name ||
+        "Unscheduled / Make-Up Shift",
       "Clock In": row.clock_in_at ? formatTime(row.clock_in_at) : "",
       "Clock Out": row.clock_out_at ? formatTime(row.clock_out_at) : "",
       "Attendance Hours": calculateHours(row.clock_in_at, row.clock_out_at),
@@ -1268,6 +1279,7 @@ function ReportsPage() {
 
                   <td>
                     {row.scheduled_shifts?.title ||
+                      row.manual_schedule_name ||
                       "Unscheduled / Make-Up Shift"}
                   </td>
 
@@ -1328,6 +1340,7 @@ function ReportsPage() {
                   <span>{row.participants?.programs?.name || "-"}</span>
                   <span>
                     {row.scheduled_shifts?.title ||
+                      row.manual_schedule_name ||
                       "Unscheduled / Make-Up Shift"}
                   </span>
                   <span>

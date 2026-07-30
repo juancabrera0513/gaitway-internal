@@ -153,6 +153,7 @@ function ParticipantsPage() {
         happy_score_out,
         status,
         clock_status,
+        manual_schedule_name,
         scheduled_shifts (
           title,
           start_time,
@@ -943,6 +944,7 @@ function ParticipantsPage() {
 
                       <td data-label="Schedule">
                         {record.scheduled_shifts?.title ||
+                          record.manual_schedule_name ||
                           "Unscheduled / Make-Up Shift"}
                       </td>
 

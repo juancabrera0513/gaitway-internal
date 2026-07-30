@@ -18,12 +18,14 @@ const emptyEditForm = {
   happy_score_in: "",
   happy_score_out: "",
   status: "",
+  manual_schedule_name: "",
   adjustment_reason: "",
 };
 
 const emptyManualForm = {
   participant_id: "",
   scheduled_shift_id: "",
+  manual_schedule_name: "",
   attendance_date: "",
   clock_in_at: "",
   clock_out_at: "",
@@ -77,6 +79,7 @@ function AttendancePage() {
           status,
           clock_status,
           manually_adjusted,
+          manual_schedule_name,
           adjustment_reason,
           created_at,
           participants (
@@ -362,6 +365,14 @@ function AttendancePage() {
     return new Date(value).toISOString();
   }
 
+  function getScheduleName(record) {
+    return (
+      record.scheduled_shifts?.title ||
+      record.manual_schedule_name ||
+      "Unscheduled / Make-Up Shift"
+    );
+  }
+
   function buildDateTime(dateString, timeString) {
     if (!dateString || !timeString) return null;
 
@@ -402,6 +413,7 @@ function AttendancePage() {
       happy_score_in: record.happy_score_in ?? "",
       happy_score_out: record.happy_score_out ?? "",
       status: statusOptions.includes(record.status) ? record.status : "present",
+      manual_schedule_name: record.manual_schedule_name || "",
       adjustment_reason: record.adjustment_reason || "",
     });
   }
@@ -438,6 +450,10 @@ function AttendancePage() {
 
       if (field === "participant_id" || field === "attendance_date") {
         next.scheduled_shift_id = "";
+      }
+
+      if (field === "scheduled_shift_id" && value) {
+        next.manual_schedule_name = "";
       }
 
       if (field === "scheduled_shift_id") {
@@ -503,6 +519,9 @@ function AttendancePage() {
           ? Number(editForm.happy_score_out)
           : null,
         status: editForm.status,
+        manual_schedule_name: editingRecord.scheduled_shift_id
+          ? null
+          : editForm.manual_schedule_name.trim() || null,
         clock_status: clockStatus,
         manually_adjusted: true,
         adjustment_reason: editForm.adjustment_reason.trim(),
@@ -661,6 +680,14 @@ function AttendancePage() {
       return;
     }
 
+    if (
+      !manualForm.scheduled_shift_id &&
+      !manualForm.manual_schedule_name.trim()
+    ) {
+      alert("Please enter an attendance type or schedule name.");
+      return;
+    }
+
     const clockInDate = new Date(manualForm.clock_in_at);
     const clockOutDate = new Date(manualForm.clock_out_at);
 
@@ -691,6 +718,9 @@ function AttendancePage() {
     const payload = {
       participant_id: manualForm.participant_id,
       scheduled_shift_id: manualForm.scheduled_shift_id || null,
+      manual_schedule_name: manualForm.scheduled_shift_id
+        ? null
+        : manualForm.manual_schedule_name.trim(),
       clock_session_id: null,
       attendance_date: manualForm.attendance_date,
       clock_in_at: clockInDate.toISOString(),
@@ -935,7 +965,7 @@ function AttendancePage() {
                     updateManualField("scheduled_shift_id", event.target.value)
                   }
                 >
-                  <option value="">Unscheduled / Make-Up Shift</option>
+                  <option value="">Custom / Unscheduled Attendance</option>
                   {manualScheduleOptions.map((assignment) => {
                     const shift = assignment.scheduled_shifts;
 
@@ -951,6 +981,22 @@ function AttendancePage() {
                     );
                   })}
                 </Select>
+
+                {!manualForm.scheduled_shift_id && (
+                  <Input
+                    id="manual-schedule-name"
+                    label="Attendance Type / Schedule Name"
+                    value={manualForm.manual_schedule_name}
+                    onChange={(event) =>
+                      updateManualField(
+                        "manual_schedule_name",
+                        event.target.value
+                      )
+                    }
+                    placeholder="Example: Attendance Correction or Make-Up Shift"
+                    required
+                  />
+                )}
 
                 <Select
                   id="manual-status"
@@ -1139,6 +1185,21 @@ function AttendancePage() {
                     </option>
                   ))}
                 </Select>
+
+                {!editingRecord.scheduled_shift_id && (
+                  <Input
+                    id="edit-schedule-name"
+                    label="Attendance Type / Schedule Name"
+                    value={editForm.manual_schedule_name}
+                    onChange={(event) =>
+                      updateEditField(
+                        "manual_schedule_name",
+                        event.target.value
+                      )
+                    }
+                    placeholder="Example: Attendance Correction or Make-Up Shift"
+                  />
+                )}
               </div>
 
               <label className="field field--full">
@@ -1224,8 +1285,7 @@ function AttendancePage() {
                   <td>{record.participants?.programs?.name || "-"}</td>
 
                   <td>
-                    {record.scheduled_shifts?.title ||
-                      "Unscheduled / Make-Up Shift"}
+                    {getScheduleName(record)}
                   </td>
 
                   <td>{formatTime(record.clock_in_at)}</td>
@@ -1320,8 +1380,7 @@ function AttendancePage() {
                 <div className="attendance-mobile-card__meta">
                   <span>{record.participants?.programs?.name || "-"}</span>
                   <span>
-                    {record.scheduled_shifts?.title ||
-                      "Unscheduled / Make-Up Shift"}
+                    {getScheduleName(record)}
                   </span>
                   <span>
                     {formatTime(record.clock_in_at)} -{" "}
