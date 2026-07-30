@@ -20,7 +20,7 @@ export function AuthProvider({ children }) {
 
     const { data, error } = await supabase
       .from("profiles")
-      .select("id, full_name, role, is_active")
+      .select("id, full_name, role, is_active, can_manage_user_access")
       .eq("id", userId)
       .maybeSingle();
 
@@ -108,6 +108,7 @@ export function AuthProvider({ children }) {
       const isAuthenticated = Boolean(user);
       const isAdmin = profile?.role === "admin";
       const isStaff = isInternalRole(profile?.role);
+      const canManageUserAccess = profile?.can_manage_user_access === true;
       const isKioskUser = isAllowedKioskEmail(userEmail);
 
       return {
@@ -119,6 +120,7 @@ export function AuthProvider({ children }) {
         isAuthenticated,
         isAdmin,
         isStaff,
+        canManageUserAccess,
         isKioskUser,
         canAccessInternal: isAuthenticated && isStaff && !isKioskUser,
         canAccessKiosk: isAuthenticated && (isStaff || isKioskUser),

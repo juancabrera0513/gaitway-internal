@@ -31,7 +31,15 @@ function ForgotPasswordPage() {
     setSubmitting(false);
 
     if (error) {
-      setFormError(error.message);
+      const rateLimitReached =
+        error.status === 429 ||
+        error.message?.toLowerCase().includes("rate limit");
+
+      setFormError(
+        rateLimitReached
+          ? "We’re unable to send another email right now. Please try again in about one hour."
+          : "We couldn’t send the reset email. Please try again later."
+      );
       return;
     }
 

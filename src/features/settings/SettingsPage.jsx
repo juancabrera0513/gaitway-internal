@@ -5,8 +5,10 @@ import Card from "../../components/ui/Card";
 import Button from "../../components/ui/Button";
 import Input from "../../components/ui/Input";
 import Badge from "../../components/ui/Badge";
+import { useAuth } from "../../context/useAuth";
+import UserAccessPanel from "./UserAccessPanel";
 
-const settingTabs = [
+const baseSettingTabs = [
   {
     id: "programs",
     label: "Programs",
@@ -48,6 +50,7 @@ const emptyStaffForm = {
 };
 
 function SettingsPage() {
+  const { canManageUserAccess } = useAuth();
   const [activeTab, setActiveTab] = useState("programs");
 
   const [programs, setPrograms] = useState([]);
@@ -67,6 +70,9 @@ function SettingsPage() {
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const settingTabs = canManageUserAccess
+    ? [...baseSettingTabs, { id: "user-access", label: "User Access" }]
+    : baseSettingTabs;
 
   useEffect(() => {
     document.title = "Settings | GaitWay Internal";
@@ -711,6 +717,9 @@ function SettingsPage() {
       {activeTab === "categories" && renderCategories()}
       {activeTab === "topics" && renderTopics()}
       {activeTab === "staff" && renderStaff()}
+      {activeTab === "user-access" && canManageUserAccess && (
+        <UserAccessPanel />
+      )}
     </div>
   );
 }
