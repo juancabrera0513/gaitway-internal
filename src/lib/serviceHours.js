@@ -166,6 +166,38 @@ async function insertUnassignedRows(rows) {
   };
 }
 
+async function loadAssignedUnassignedIntervals(attendanceRecordId) {
+  const { data, error } = await supabase
+    .from("unassigned_service_hours")
+    .select("start_at, end_at")
+    .eq("attendance_record_id", attendanceRecordId)
+    .eq("status", "assigned");
+
+  if (error) {
+    return {
+      intervals: [],
+      error,
+    };
+  }
+
+  const intervals = (data || [])
+    .map((row) => ({
+      startAt: new Date(row.start_at),
+      endAt: new Date(row.end_at),
+    }))
+    .filter(
+      (interval) =>
+        !Number.isNaN(interval.startAt.getTime()) &&
+        !Number.isNaN(interval.endAt.getTime()) &&
+        interval.endAt > interval.startAt
+    );
+
+  return {
+    intervals,
+    error: null,
+  };
+}
+
 async function loadCalculatedRows(attendanceRecordId) {
   const [serviceResult, unassignedResult] = await Promise.all([
     supabase
@@ -202,11 +234,93 @@ async function restoreCalculatedRows({
   return insertUnassignedRows(unassignedRows);
 }
 
+function computeOverlapSegments(rangeStart, rangeEnd, intervals) {
+  const segments = [];
+
+  (intervals || []).forEach((interval) => {
+    const overlap = getOverlapRange(
+      rangeStart,
+      rangeEnd,
+      interval.startAt,
+      interval.endAt
+    );
+
+    if (overlap) segments.push(overlap);
+  });
+
+  return segments;
+}
+
+// Walks the covered segments (scheduled service blocks + already-assigned
+// unassigned-hours intervals) and pushes an "unassigned" row for every gap
+// still left uncovered between rangeStart and rangeEnd. Segments that are
+// already assigned are treated exactly like scheduled coverage so we never
+// regenerate a duplicate pending row for hours staff already reviewed.
+function pushUnassignedGapRows({
+  unassignedRows,
+  attendance,
+  rangeStart,
+  rangeEnd,
+  coveredSegments,
+  scheduledShiftId,
+}) {
+  const sortedSegments = [...coveredSegments].sort(
+    (a, b) => a.startAt.getTime() - b.startAt.getTime()
+  );
+
+  let cursor = rangeStart;
+
+  sortedSegments.forEach((segment) => {
+    if (segment.startAt > cursor) {
+      const hours = calculateHours(cursor, segment.startAt);
+
+      if (hours > 0) {
+        unassignedRows.push({
+          attendance_record_id: attendance.id,
+          participant_id: attendance.participant_id,
+          scheduled_shift_id: scheduledShiftId,
+          clock_session_id: attendance.clock_session_id || null,
+          service_date: toLocalDateString(cursor),
+          start_at: cursor.toISOString(),
+          end_at: segment.startAt.toISOString(),
+          hours,
+          reason: "outside_service_blocks",
+          status: "pending",
+        });
+      }
+    }
+
+    if (segment.endAt > cursor) {
+      cursor = segment.endAt;
+    }
+  });
+
+  if (cursor < rangeEnd) {
+    const hours = calculateHours(cursor, rangeEnd);
+
+    if (hours > 0) {
+      unassignedRows.push({
+        attendance_record_id: attendance.id,
+        participant_id: attendance.participant_id,
+        scheduled_shift_id: scheduledShiftId,
+        clock_session_id: attendance.clock_session_id || null,
+        service_date: toLocalDateString(cursor),
+        start_at: cursor.toISOString(),
+        end_at: rangeEnd.toISOString(),
+        hours,
+        reason: "outside_service_blocks",
+        status: "pending",
+      });
+    }
+  }
+}
+
 function buildServiceRowsForAttendance({
   attendance,
   approvedBy,
   approvalStatus = "approved",
   approvalSource = "system_scheduled_block",
+  assignedIntervals = [],
 }) {
   const rows = [];
   const unassignedRows = [];
@@ -223,20 +337,21 @@ function buildServiceRowsForAttendance({
   if (!shift) {
     const clockInAt = new Date(attendance.clock_in_at);
     const clockOutAt = new Date(attendance.clock_out_at);
-    const hours = calculateHours(clockInAt, clockOutAt);
 
-    if (hours > 0) {
-      unassignedRows.push({
-        attendance_record_id: attendance.id,
-        participant_id: attendance.participant_id,
-        scheduled_shift_id: null,
-        clock_session_id: attendance.clock_session_id || null,
-        service_date: toLocalDateString(clockInAt),
-        start_at: clockInAt.toISOString(),
-        end_at: clockOutAt.toISOString(),
-        hours,
-        reason: "outside_service_blocks",
-        status: "pending",
+    if (clockOutAt > clockInAt) {
+      const assignedCoverage = computeOverlapSegments(
+        clockInAt,
+        clockOutAt,
+        assignedIntervals
+      );
+
+      pushUnassignedGapRows({
+        unassignedRows,
+        attendance,
+        rangeStart: clockInAt,
+        rangeEnd: clockOutAt,
+        coveredSegments: assignedCoverage,
+        scheduledShiftId: null,
       });
     }
 
@@ -329,55 +444,20 @@ function buildServiceRowsForAttendance({
     });
   });
 
-  const sortedSegments = coveredSegments.sort(
-    (a, b) => a.startAt.getTime() - b.startAt.getTime()
+  const assignedCoverage = computeOverlapSegments(
+    clockInAt,
+    clockOutAt,
+    assignedIntervals
   );
 
-  let cursor = clockInAt;
-
-  sortedSegments.forEach((segment) => {
-    if (segment.startAt > cursor) {
-      const hours = calculateHours(cursor, segment.startAt);
-
-      if (hours > 0) {
-        unassignedRows.push({
-          attendance_record_id: attendance.id,
-          participant_id: attendance.participant_id,
-          scheduled_shift_id: attendance.scheduled_shift_id,
-          clock_session_id: attendance.clock_session_id || null,
-          service_date: toLocalDateString(cursor),
-          start_at: cursor.toISOString(),
-          end_at: segment.startAt.toISOString(),
-          hours,
-          reason: "outside_service_blocks",
-          status: "pending",
-        });
-      }
-    }
-
-    if (segment.endAt > cursor) {
-      cursor = segment.endAt;
-    }
+  pushUnassignedGapRows({
+    unassignedRows,
+    attendance,
+    rangeStart: clockInAt,
+    rangeEnd: clockOutAt,
+    coveredSegments: [...coveredSegments, ...assignedCoverage],
+    scheduledShiftId: attendance.scheduled_shift_id,
   });
-
-  if (cursor < clockOutAt) {
-    const hours = calculateHours(cursor, clockOutAt);
-
-    if (hours > 0) {
-      unassignedRows.push({
-        attendance_record_id: attendance.id,
-        participant_id: attendance.participant_id,
-        scheduled_shift_id: attendance.scheduled_shift_id,
-        clock_session_id: attendance.clock_session_id || null,
-        service_date: toLocalDateString(cursor),
-        start_at: cursor.toISOString(),
-        end_at: clockOutAt.toISOString(),
-        hours,
-        reason: "outside_service_blocks",
-        status: "pending",
-      });
-    }
-  }
 
   if (shiftRange.startAt && clockInAt < shiftRange.startAt) {
     const beforeShiftOverlap = getOverlapRange(
@@ -448,6 +528,16 @@ export async function recalculateAttendanceServiceHours(attendanceRecordId) {
 
   const approvedBy = await getCurrentUserId();
 
+  const { intervals: assignedIntervals, error: assignedIntervalsError } =
+    await loadAssignedUnassignedIntervals(attendanceRecordId);
+
+  if (assignedIntervalsError) {
+    return {
+      success: false,
+      error: assignedIntervalsError,
+    };
+  }
+
   const { serviceRows, unassignedRows } = buildServiceRowsForAttendance({
     attendance,
     approvedBy,
@@ -455,6 +545,7 @@ export async function recalculateAttendanceServiceHours(attendanceRecordId) {
     approvalSource: attendance.manually_adjusted
       ? "staff_manual_correction"
       : "system_scheduled_block",
+    assignedIntervals,
   });
 
   const previousRows = await loadCalculatedRows(attendanceRecordId);

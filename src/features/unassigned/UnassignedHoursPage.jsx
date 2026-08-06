@@ -366,6 +366,13 @@ function UnassignedHoursPage() {
   }
 
   async function ignoreUnassignedHour(row) {
+    if (row.status === "assigned") {
+      alert(
+        "These hours are already assigned. Use \"Edit Assignment\" to change them instead of Ignore."
+      );
+      return;
+    }
+
     const confirmed = window.confirm(
       "Remove these hours from reports? The attendance record will remain saved."
     );
@@ -794,7 +801,7 @@ function UnassignedHoursPage() {
                   {row.status === "assigned" ? "Edit Assignment" : "Assign"}
                 </Button>
 
-                {row.status !== "ignored" && (
+                {row.status === "pending" && (
                   <Button
                     type="button"
                     variant="ghost"
