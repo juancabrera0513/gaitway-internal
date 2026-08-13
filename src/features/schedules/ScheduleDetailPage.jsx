@@ -15,6 +15,10 @@ import {
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { supabase } from "../../lib/supabaseClient";
 import { recalculateServiceHoursForSchedule } from "../../lib/serviceHours";
+import {
+  getAttendanceCorrections,
+  getAttendanceLabels,
+} from "../../lib/attendanceLabels";
 import Card from "../../components/ui/Card";
 import Button from "../../components/ui/Button";
 import Badge from "../../components/ui/Badge";
@@ -47,6 +51,7 @@ function ScheduleDetailPage() {
 
   const [schedule, setSchedule] = useState(null);
   const [attendanceRecords, setAttendanceRecords] = useState([]);
+  const [timeCorrections, setTimeCorrections] = useState([]);
   const [allParticipants, setAllParticipants] = useState([]);
 
   const [serviceCategories, setServiceCategories] = useState([]);
@@ -103,6 +108,7 @@ function ScheduleDetailPage() {
     const [
       scheduleResult,
       attendanceResult,
+      correctionsResult,
       participantsResult,
       categoriesResult,
       topicsResult,
@@ -175,6 +181,7 @@ function ScheduleDetailPage() {
           id,
           participant_id,
           scheduled_shift_id,
+          clock_session_id,
           attendance_date,
           clock_in_at,
           clock_out_at,
@@ -183,6 +190,8 @@ function ScheduleDetailPage() {
           status,
           clock_status,
           manually_adjusted,
+          entry_source,
+          reviewed_at,
           participants (
             id,
             participant_code,
@@ -207,6 +216,13 @@ function ScheduleDetailPage() {
         `
         )
         .eq("scheduled_shift_id", scheduleId)
+        .order("created_at", { ascending: false }),
+
+      supabase
+        .from("attendance_time_corrections")
+        .select(
+          "id, attendance_record_id, clock_session_id, is_legacy, created_at"
+        )
         .order("created_at", { ascending: false }),
 
       supabase
@@ -258,6 +274,14 @@ function ScheduleDetailPage() {
       alert(attendanceResult.error.message);
     }
 
+    if (correctionsResult.error) {
+      console.error(
+        "Error loading attendance correction history:",
+        correctionsResult.error
+      );
+      alert(correctionsResult.error.message);
+    }
+
     if (participantsResult.error) {
       console.error("Error loading participants:", participantsResult.error);
       alert(participantsResult.error.message);
@@ -280,6 +304,7 @@ function ScheduleDetailPage() {
 
     setSchedule(scheduleResult.data);
     setAttendanceRecords(attendanceResult.data || []);
+    setTimeCorrections(correctionsResult.data || []);
     setAllParticipants(participantsResult.data || []);
     setServiceCategories(categoriesResult.data || []);
     setLessonTopics(topicsResult.data || []);
@@ -1874,7 +1899,7 @@ function ScheduleDetailPage() {
                 <th>Attendance Hours</th>
                 <th>Service Hours</th>
                 <th>Status</th>
-                <th>Manual</th>
+                <th>Record History</th>
               </tr>
             </thead>
 
@@ -1897,6 +1922,11 @@ function ScheduleDetailPage() {
                   (total, row) => total + Number(row.hours || 0),
                   0
                 );
+                const corrections = getAttendanceCorrections(
+                  record,
+                  timeCorrections
+                );
+                const recordLabels = getAttendanceLabels(record, corrections);
 
                 return (
                   <tr key={record.id}>
@@ -1925,8 +1955,14 @@ function ScheduleDetailPage() {
                     </td>
 
                     <td>
-                      {record.manually_adjusted ? (
-                        <Badge variant="warning">Adjusted</Badge>
+                      {recordLabels.length > 0 ? (
+                        <div className="attendance-labels">
+                          {recordLabels.map((item) => (
+                            <Badge key={item.key} variant={item.variant}>
+                              {item.label}
+                            </Badge>
+                          ))}
+                        </div>
                       ) : (
                         "-"
                       )}

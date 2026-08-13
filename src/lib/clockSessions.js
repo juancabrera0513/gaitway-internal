@@ -309,7 +309,7 @@ async function markSessionForReview(sessionId, closeReason, notes = null) {
     .eq("id", sessionId);
 }
 
-async function createOrUpdateUnscheduledAttendance({ session }) {
+async function createOrUpdateUnscheduledAttendance({ session, reviewedBy = null }) {
   const sessionStartAt = new Date(session.clock_in_at);
   const sessionEndAt = new Date(session.clock_out_at);
 
@@ -328,7 +328,14 @@ async function createOrUpdateUnscheduledAttendance({ session }) {
     scheduled_end_at: null,
     arrival_delta_minutes: null,
     grace_period_minutes: LATE_GRACE_PERIOD_MINUTES,
-    manually_adjusted: true,
+    entry_source: "clock",
+    ...(reviewedBy
+      ? {
+          reviewed_at: new Date().toISOString(),
+          reviewed_by: reviewedBy,
+        }
+      : {}),
+    manually_adjusted: false,
     adjustment_reason: session.notes || null,
   };
 
@@ -471,6 +478,13 @@ async function createOrUpdateAttendanceForSchedule({
     scheduled_end_at: schedule.endAt.toISOString(),
     arrival_delta_minutes: arrival.arrivalDeltaMinutes,
     grace_period_minutes: LATE_GRACE_PERIOD_MINUTES,
+    entry_source: "clock",
+    ...(approvalSource === "staff_manual_correction"
+      ? {
+          reviewed_at: new Date().toISOString(),
+          reviewed_by: approvedBy || null,
+        }
+      : {}),
     manually_adjusted: approvalSource === "staff_manual_correction",
     adjustment_reason:
       approvalSource === "staff_manual_correction"
@@ -932,6 +946,7 @@ export async function resolveReviewedClockSession({
         ...updatedSession,
         notes: reviewedNotes,
       },
+      reviewedBy: user?.id || null,
     });
 
     if (!result.success) {
@@ -1253,6 +1268,8 @@ export async function closeClockSession({
   if (coveredSchedules.length === 0) {
     const unscheduledResult = await createOrUpdateUnscheduledAttendance({
       session: updatedSession,
+      reviewedBy:
+        approvalSource === "staff_manual_correction" ? user?.id || null : null,
     });
 
     if (!unscheduledResult.success) {

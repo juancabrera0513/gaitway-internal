@@ -360,6 +360,26 @@ function UnassignedHoursPage() {
       return;
     }
 
+    const { data: reviewedAttendance, error: reviewError } = await supabase
+      .from("attendance_records")
+      .update({
+        reviewed_at: new Date().toISOString(),
+        reviewed_by: user?.id || null,
+      })
+      .eq("id", updatedRow.attendance_record_id)
+      .select("id")
+      .single();
+
+    if (reviewError || reviewedAttendance?.id !== updatedRow.attendance_record_id) {
+      console.error(
+        "Service hours were assigned, but attendance review could not be recorded:",
+        reviewError
+      );
+      alert(
+        "The service hours were assigned, but the Reviewed label could not be saved. Please refresh and review this record."
+      );
+    }
+
     setSaving(false);
     closeAssignment();
     await loadData();

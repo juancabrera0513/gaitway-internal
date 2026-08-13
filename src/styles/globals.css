@@ -1411,6 +1411,45 @@ th {
   font-weight: 700;
 }
 
+.attendance-history {
+  display: grid;
+  gap: 8px;
+  min-width: 180px;
+}
+
+.attendance-labels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.correction-history summary {
+  color: var(--primary-dark);
+  cursor: pointer;
+  font-size: 0.8rem;
+  font-weight: 900;
+}
+
+.correction-history__list {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.correction-history__item {
+  display: grid;
+  gap: 3px;
+  border-left: 3px solid var(--border);
+  padding-left: 8px;
+}
+
+.correction-history__item span,
+.correction-history__item small {
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
 .service-block-editor--deleted {
   opacity: 0.65;
   background: #fff7f7;

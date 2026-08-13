@@ -3,6 +3,10 @@ import { Download, RefreshCcw } from "lucide-react";
 import * as XLSX from "xlsx";
 import { supabase } from "../../lib/supabaseClient";
 import { autoMarkAbsencesForEndedShifts } from "../../lib/attendanceAutomation";
+import {
+  getAttendanceCorrections,
+  getAttendanceLabelSummary,
+} from "../../lib/attendanceLabels";
 import Card from "../../components/ui/Card";
 import Button from "../../components/ui/Button";
 import Input from "../../components/ui/Input";
@@ -46,6 +50,7 @@ function ReportsPage() {
   const [activeTab, setActiveTab] = useState("monthly");
   const [attendanceRows, setAttendanceRows] = useState([]);
   const [serviceRows, setServiceRows] = useState([]);
+  const [timeCorrections, setTimeCorrections] = useState([]);
   const [programs, setPrograms] = useState([]);
   const [participants, setParticipants] = useState([]);
   const [serviceCategories, setServiceCategories] = useState([]);
@@ -88,6 +93,7 @@ function ReportsPage() {
     const [
       attendanceResult,
       serviceHoursResult,
+      correctionsResult,
       programsResult,
       categoriesResult,
       participantsResult,
@@ -107,6 +113,8 @@ function ReportsPage() {
           happy_score_out,
           status,
           manually_adjusted,
+          entry_source,
+          reviewed_at,
           manual_schedule_name,
           participants (
             participant_code,
@@ -195,6 +203,8 @@ function ReportsPage() {
             happy_score_out,
             status,
             manually_adjusted,
+            entry_source,
+            reviewed_at,
             manual_schedule_name,
             participants (
               participant_code,
@@ -221,6 +231,13 @@ function ReportsPage() {
         .eq("approval_status", "approved")
         .order("service_date", { ascending: false })
         .order("start_at", { ascending: false }),
+
+      supabase
+        .from("attendance_time_corrections")
+        .select(
+          "id, attendance_record_id, clock_session_id, is_legacy, created_at"
+        )
+        .order("created_at", { ascending: false }),
 
       supabase
         .from("programs")
@@ -252,6 +269,16 @@ function ReportsPage() {
       alert(serviceHoursResult.error.message);
     } else {
       setServiceRows(serviceHoursResult.data || []);
+    }
+
+    if (correctionsResult.error) {
+      console.error(
+        "Error loading attendance correction history:",
+        correctionsResult.error
+      );
+      alert(correctionsResult.error.message);
+    } else {
+      setTimeCorrections(correctionsResult.data || []);
     }
 
     if (programsResult.error) {
@@ -957,26 +984,31 @@ function ReportsPage() {
   }
 
   function exportOperationalExcel(rows, label) {
-    const exportRows = rows.map((row) => ({
-      Date: row.attendance_date,
-      "Client ID": row.participants?.participant_code || "",
-      Participant: `${row.participants?.first_name || ""} ${
-        row.participants?.last_name || ""
-      }`.trim(),
-      Program: row.participants?.programs?.name || "",
-      Schedule:
-        row.scheduled_shifts?.title ||
-        row.manual_schedule_name ||
-        "Unscheduled / Make-Up Shift",
-      "Clock In": row.clock_in_at ? formatTime(row.clock_in_at) : "",
-      "Clock Out": row.clock_out_at ? formatTime(row.clock_out_at) : "",
-      "Attendance Hours": calculateHours(row.clock_in_at, row.clock_out_at),
-      "Service Hours": getReportableServiceHours(row),
-      "Happy Score In": row.happy_score_in ?? "",
-      "Happy Score Out": row.happy_score_out ?? "",
-      Status: formatStatusLabel(row.status),
-      "Manual Adjustment": row.manually_adjusted ? "Yes" : "No",
-    }));
+    const exportRows = rows.map((row) => {
+      const corrections = getAttendanceCorrections(row, timeCorrections);
+
+      return {
+        Date: row.attendance_date,
+        "Client ID": row.participants?.participant_code || "",
+        Participant: `${row.participants?.first_name || ""} ${
+          row.participants?.last_name || ""
+        }`.trim(),
+        Program: row.participants?.programs?.name || "",
+        Schedule:
+          row.scheduled_shifts?.title ||
+          row.manual_schedule_name ||
+          "Unscheduled / Make-Up Shift",
+        "Clock In": row.clock_in_at ? formatTime(row.clock_in_at) : "",
+        "Clock Out": row.clock_out_at ? formatTime(row.clock_out_at) : "",
+        "Attendance Hours": calculateHours(row.clock_in_at, row.clock_out_at),
+        "Service Hours": getReportableServiceHours(row),
+        "Happy Score In": row.happy_score_in ?? "",
+        "Happy Score Out": row.happy_score_out ?? "",
+        Status: formatStatusLabel(row.status),
+        "Record History": getAttendanceLabelSummary(row, corrections),
+        "Time Corrections": corrections.length,
+      };
+    });
 
     if (exportRows.length === 0) {
       alert("There is no data to export.");
@@ -997,6 +1029,7 @@ function ReportsPage() {
       { wch: 16 },
       { wch: 16 },
       { wch: 14 },
+      { wch: 18 },
       { wch: 18 },
     ];
 

@@ -3,6 +3,11 @@ import { Edit, Plus, RefreshCcw, Search, Trash2 } from "lucide-react";
 import { supabase } from "../../lib/supabaseClient";
 import { autoMarkAbsencesForEndedShifts } from "../../lib/attendanceAutomation";
 import { recalculateAttendanceServiceHours } from "../../lib/serviceHours";
+import {
+  getAttendanceCorrections,
+  getAttendanceLabels,
+  getCorrectionChanges,
+} from "../../lib/attendanceLabels";
 import Card from "../../components/ui/Card";
 import Button from "../../components/ui/Button";
 import Input from "../../components/ui/Input";
@@ -37,6 +42,7 @@ const emptyManualForm = {
 
 function AttendancePage() {
   const [records, setRecords] = useState([]);
+  const [timeCorrections, setTimeCorrections] = useState([]);
   const [participants, setParticipants] = useState([]);
   const [scheduleAssignments, setScheduleAssignments] = useState([]);
 
@@ -63,7 +69,12 @@ function AttendancePage() {
   }
 
   async function loadData() {
-    const [recordsResult, participantsResult, schedulesResult] = await Promise.all([
+    const [
+      recordsResult,
+      correctionsResult,
+      participantsResult,
+      schedulesResult,
+    ] = await Promise.all([
       supabase
         .from("attendance_records")
         .select(
@@ -71,6 +82,7 @@ function AttendancePage() {
           id,
           participant_id,
           scheduled_shift_id,
+          clock_session_id,
           attendance_date,
           clock_in_at,
           clock_out_at,
@@ -79,6 +91,9 @@ function AttendancePage() {
           status,
           clock_status,
           manually_adjusted,
+          entry_source,
+          reviewed_at,
+          reviewed_by,
           manual_schedule_name,
           adjustment_reason,
           created_at,
@@ -108,6 +123,30 @@ function AttendancePage() {
             lesson_topics (
               name
             )
+          )
+        `
+        )
+        .order("created_at", { ascending: false }),
+
+      supabase
+        .from("attendance_time_corrections")
+        .select(
+          `
+          id,
+          attendance_record_id,
+          clock_session_id,
+          participant_id,
+          attendance_date,
+          previous_clock_in_at,
+          new_clock_in_at,
+          previous_clock_out_at,
+          new_clock_out_at,
+          reason,
+          corrected_by,
+          is_legacy,
+          created_at,
+          corrected_by_profile:profiles!attendance_time_corrections_corrected_by_fkey (
+            full_name
           )
         `
         )
@@ -146,6 +185,16 @@ function AttendancePage() {
       alert(recordsResult.error.message);
     } else {
       setRecords(recordsResult.data || []);
+    }
+
+    if (correctionsResult.error) {
+      console.error(
+        "Error loading attendance correction history:",
+        correctionsResult.error
+      );
+      alert(correctionsResult.error.message);
+    } else {
+      setTimeCorrections(correctionsResult.data || []);
     }
 
     if (participantsResult.error) {
@@ -294,6 +343,85 @@ function AttendancePage() {
       hour: "numeric",
       minute: "2-digit",
     }).format(date);
+  }
+
+  function formatDateTime(value) {
+    if (!value) return "-";
+
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "-";
+
+    return new Intl.DateTimeFormat("en-US", {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    }).format(date);
+  }
+
+  function getRecordCorrections(record) {
+    return getAttendanceCorrections(record, timeCorrections);
+  }
+
+  function renderRecordHistory(record) {
+    const corrections = getRecordCorrections(record);
+    const labels = getAttendanceLabels(record, corrections);
+    const hasReviewNote = Boolean(record.adjustment_reason?.trim());
+
+    if (labels.length === 0 && !hasReviewNote) return "-";
+
+    return (
+      <div className="attendance-history">
+        {labels.length > 0 && (
+          <div className="attendance-labels">
+            {labels.map((item) => (
+              <Badge key={item.key} variant={item.variant}>
+                {item.label}
+              </Badge>
+            ))}
+          </div>
+        )}
+
+        {(corrections.length > 0 || hasReviewNote) && (
+          <details className="correction-history">
+            <summary>
+              {corrections.length > 0
+                ? `Correction History (${corrections.length})`
+                : "Review Note"}
+            </summary>
+
+            <div className="correction-history__list">
+              {corrections.map((correction) => (
+                <div className="correction-history__item" key={correction.id}>
+                  <strong>
+                    {correction.is_legacy
+                      ? "Legacy correction"
+                      : formatDateTime(correction.created_at)}
+                  </strong>
+                  {getCorrectionChanges(correction, (value) =>
+                    value ? formatTime(value) : "Missing"
+                  ).map((change) => (
+                    <span key={change}>{change}</span>
+                  ))}
+                  <span>{correction.reason}</span>
+                  <small>
+                    {correction.corrected_by_profile?.full_name ||
+                      (correction.is_legacy ? "Historical record" : "Staff")}
+                  </small>
+                </div>
+              ))}
+
+              {hasReviewNote && corrections.length === 0 && (
+                <div className="correction-history__item">
+                  <span>{record.adjustment_reason}</span>
+                </div>
+              )}
+            </div>
+          </details>
+        )}
+      </div>
+    );
   }
 
   function getServiceHoursTotal(record) {
@@ -488,7 +616,7 @@ function AttendancePage() {
     if (!editingRecord) return;
 
     if (!editForm.adjustment_reason.trim()) {
-      alert("Please enter a reason for this manual correction.");
+      alert("Please enter a reason for this review or correction.");
       return;
     }
 
@@ -497,41 +625,52 @@ function AttendancePage() {
     const clockInAt = fromDatetimeLocal(editForm.clock_in_at);
     const clockOutAt = fromDatetimeLocal(editForm.clock_out_at);
 
-    let clockStatus = "not_started";
-
-    if (clockInAt && !clockOutAt) {
-      clockStatus = "clocked_in";
+    if (
+      clockInAt &&
+      clockOutAt &&
+      new Date(clockOutAt) <= new Date(clockInAt)
+    ) {
+      setSaving(false);
+      alert("Clock out must be after clock in.");
+      return;
     }
 
-    if (clockInAt && clockOutAt) {
-      clockStatus = "clocked_out";
-    }
-
-    const { error } = await supabase
-      .from("attendance_records")
-      .update({
-        clock_in_at: clockInAt,
-        clock_out_at: clockOutAt,
-        happy_score_in: editForm.happy_score_in
+    const { data: updatedRecordId, error } = await supabase.rpc(
+      "update_attendance_record_with_audit",
+      {
+        p_attendance_record_id: editingRecord.id,
+        p_clock_in_at: clockInAt,
+        p_clock_out_at: clockOutAt,
+        p_happy_score_in: editForm.happy_score_in
           ? Number(editForm.happy_score_in)
           : null,
-        happy_score_out: editForm.happy_score_out
+        p_happy_score_out: editForm.happy_score_out
           ? Number(editForm.happy_score_out)
           : null,
-        status: editForm.status,
-        manual_schedule_name: editingRecord.scheduled_shift_id
+        p_status: editForm.status,
+        p_manual_schedule_name: editingRecord.scheduled_shift_id
           ? null
           : editForm.manual_schedule_name.trim() || null,
-        clock_status: clockStatus,
-        manually_adjusted: true,
-        adjustment_reason: editForm.adjustment_reason.trim(),
-      })
-      .eq("id", editingRecord.id);
+        p_reason: editForm.adjustment_reason.trim(),
+        p_mark_manual_entry: false,
+        p_update_schedule_metadata: false,
+        p_scheduled_start_at: null,
+        p_scheduled_end_at: null,
+        p_arrival_delta_minutes: null,
+        p_grace_period_minutes: null,
+      }
+    );
 
     if (error) {
       setSaving(false);
       console.error("Error updating attendance:", error);
       alert(error.message);
+      return;
+    }
+
+    if (updatedRecordId !== editingRecord.id) {
+      setSaving(false);
+      alert("The attendance record could not be verified after saving.");
       return;
     }
 
@@ -598,34 +737,13 @@ function AttendancePage() {
 
     setSaving(true);
 
-    const { error: unassignedError } = await supabase
-      .from("unassigned_service_hours")
-      .delete()
-      .eq("attendance_record_id", record.id);
-
-    if (unassignedError) {
-      setSaving(false);
-      console.error("Error deleting unassigned service hours:", unassignedError);
-      alert(unassignedError.message);
-      return;
-    }
-
-    const { error: serviceHoursError } = await supabase
-      .from("attendance_service_hours")
-      .delete()
-      .eq("attendance_record_id", record.id);
-
-    if (serviceHoursError) {
-      setSaving(false);
-      console.error("Error deleting service hours:", serviceHoursError);
-      alert(serviceHoursError.message);
-      return;
-    }
-
-    const { error: attendanceError } = await supabase
-      .from("attendance_records")
-      .delete()
-      .eq("id", record.id);
+    const { data: deletedRecordId, error: attendanceError } = await supabase.rpc(
+      "remove_attendance_record_with_audit",
+      {
+        p_attendance_record_id: record.id,
+        p_reason: reason.trim(),
+      }
+    );
 
     if (attendanceError) {
       setSaving(false);
@@ -634,22 +752,12 @@ function AttendancePage() {
       return;
     }
 
-    if (record.scheduled_shift_id) {
-      const { error: scheduleStatusError } = await supabase
-        .from("scheduled_shift_participants")
-        .update({ status: "excused" })
-        .eq("scheduled_shift_id", record.scheduled_shift_id)
-        .eq("participant_id", record.participant_id);
-
-      if (scheduleStatusError) {
-        console.error(
-          "Attendance deleted, but schedule status update failed:",
-          scheduleStatusError
-        );
-        alert(
-          "The attendance record was removed, but the schedule status could not be changed to Excused. Please review the schedule."
-        );
-      }
+    if (deletedRecordId !== record.id) {
+      setSaving(false);
+      alert(
+        "The attendance record was not removed. Refresh the page and try again."
+      );
+      return;
     }
 
     setSaving(false);
@@ -702,6 +810,10 @@ function AttendancePage() {
 
     setSaving(true);
 
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+
     const shift = selectedManualSchedule?.scheduled_shifts;
     const scheduledRange = shift
       ? buildDateTimeRange(shift.shift_date, shift.start_time, shift.end_time)
@@ -743,14 +855,18 @@ function AttendancePage() {
       grace_period_minutes: scheduledRange.startAt
         ? LATE_GRACE_PERIOD_MINUTES
         : null,
+      entry_source: "manual",
+      reviewed_at: new Date().toISOString(),
+      reviewed_by: user?.id || null,
       manually_adjusted: true,
       adjustment_reason: manualForm.adjustment_reason.trim(),
     };
 
     let attendanceRecordId = null;
+    let existingRecord = null;
 
     if (manualForm.scheduled_shift_id) {
-      const { data: existingRecord, error: existingError } = await supabase
+      const { data, error: existingError } = await supabase
         .from("attendance_records")
         .select("id")
         .eq("participant_id", manualForm.participant_id)
@@ -764,20 +880,74 @@ function AttendancePage() {
         return;
       }
 
-      if (existingRecord?.id) {
-        attendanceRecordId = existingRecord.id;
+      existingRecord = data;
+    }
 
-        const { error: updateError } = await supabase
-          .from("attendance_records")
-          .update(payload)
-          .eq("id", attendanceRecordId);
+    const { data: overlappingRecords, error: overlapError } = await supabase
+      .from("attendance_records")
+      .select("id, attendance_date, clock_in_at, clock_out_at")
+      .eq("participant_id", manualForm.participant_id)
+      .eq("attendance_date", manualForm.attendance_date)
+      .lt("clock_in_at", clockOutDate.toISOString())
+      .gt("clock_out_at", clockInDate.toISOString());
 
-        if (updateError) {
-          setSaving(false);
-          console.error("Error updating manual attendance:", updateError);
-          alert(updateError.message);
-          return;
+    if (overlapError) {
+      setSaving(false);
+      console.error("Error checking overlapping attendance:", overlapError);
+      alert(overlapError.message);
+      return;
+    }
+
+    const conflictingRecord = (overlappingRecords || []).find(
+      (record) => record.id !== existingRecord?.id
+    );
+
+    if (conflictingRecord) {
+      setSaving(false);
+      alert(
+        `An attendance record already overlaps this time (${formatTime(
+          conflictingRecord.clock_in_at
+        )} - ${formatTime(
+          conflictingRecord.clock_out_at
+        )}). Please edit the existing record instead. No new record was created.`
+      );
+      return;
+    }
+
+    if (existingRecord?.id) {
+      attendanceRecordId = existingRecord.id;
+
+      const { data: updatedRecordId, error: updateError } = await supabase.rpc(
+        "update_attendance_record_with_audit",
+        {
+          p_attendance_record_id: attendanceRecordId,
+          p_clock_in_at: payload.clock_in_at,
+          p_clock_out_at: payload.clock_out_at,
+          p_happy_score_in: payload.happy_score_in,
+          p_happy_score_out: payload.happy_score_out,
+          p_status: payload.status,
+          p_manual_schedule_name: payload.manual_schedule_name,
+          p_reason: payload.adjustment_reason,
+          p_mark_manual_entry: true,
+          p_update_schedule_metadata: true,
+          p_scheduled_start_at: payload.scheduled_start_at,
+          p_scheduled_end_at: payload.scheduled_end_at,
+          p_arrival_delta_minutes: payload.arrival_delta_minutes,
+          p_grace_period_minutes: payload.grace_period_minutes,
         }
+      );
+
+      if (updateError) {
+        setSaving(false);
+        console.error("Error updating manual attendance:", updateError);
+        alert(updateError.message);
+        return;
+      }
+
+      if (updatedRecordId !== attendanceRecordId) {
+        setSaving(false);
+        alert("The attendance record could not be verified after saving.");
+        return;
       }
     }
 
@@ -1104,7 +1274,7 @@ function AttendancePage() {
           <Card>
             <div className="page__header">
               <div>
-                <p className="eyebrow">Manual Correction</p>
+                <p className="eyebrow">Review / Correction</p>
                 <h3>
                   Edit Attendance: {editingRecord.participants?.participant_code} ·{" "}
                   {editingRecord.participants?.first_name}{" "}
@@ -1203,7 +1373,7 @@ function AttendancePage() {
               </div>
 
               <label className="field field--full">
-                <span className="field__label">Correction Reason</span>
+                <span className="field__label">Review / Correction Reason</span>
                 <textarea
                   className="input textarea"
                   value={editForm.adjustment_reason}
@@ -1217,7 +1387,7 @@ function AttendancePage() {
 
               <div className="form-actions">
                 <Button type="submit" disabled={saving}>
-                  {saving ? "Saving..." : "Save Correction"}
+                  {saving ? "Saving..." : "Save Review"}
                 </Button>
 
                 <Button type="button" variant="secondary" onClick={closeEditForm}>
@@ -1255,7 +1425,7 @@ function AttendancePage() {
                 <th>Status</th>
                 <th>Happy Scores</th>
                 <th>Service Hours</th>
-                <th>Manual</th>
+                <th>Record History</th>
                 <th>Actions</th>
               </tr>
             </thead>
@@ -1317,13 +1487,7 @@ function AttendancePage() {
                     )}
                   </td>
 
-                  <td>
-                    {record.manually_adjusted ? (
-                      <Badge variant="warning">Adjusted</Badge>
-                    ) : (
-                      "-"
-                    )}
-                  </td>
+                  <td>{renderRecordHistory(record)}</td>
 
                   <td>
                     <div className="toolbar">
@@ -1417,10 +1581,14 @@ function AttendancePage() {
                   </div>
                 )}
 
-                {record.manually_adjusted && (
+                {(getAttendanceLabels(
+                  record,
+                  getRecordCorrections(record)
+                ).length > 0 ||
+                  record.adjustment_reason) && (
                   <div className="attendance-mobile-detail attendance-mobile-detail--full">
-                    <span>Manual Correction</span>
-                    <strong>{record.adjustment_reason || "Corrected"}</strong>
+                    <span>Record History</span>
+                    {renderRecordHistory(record)}
                   </div>
                 )}
 
