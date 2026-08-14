@@ -7,6 +7,7 @@ import {
   getAttendanceCorrections,
   getAttendanceLabelSummary,
 } from "../../lib/attendanceLabels";
+import { fetchApprovedGrantServiceHours } from "../../lib/grantReport";
 import Card from "../../components/ui/Card";
 import Button from "../../components/ui/Button";
 import Input from "../../components/ui/Input";
@@ -54,6 +55,10 @@ function ReportsPage() {
   const [programs, setPrograms] = useState([]);
   const [participants, setParticipants] = useState([]);
   const [serviceCategories, setServiceCategories] = useState([]);
+  const [grantRowsLoading, setGrantRowsLoading] = useState(false);
+  const [grantRowsError, setGrantRowsError] = useState("");
+  const [loadedGrantRange, setLoadedGrantRange] = useState("");
+  const [grantRefreshVersion, setGrantRefreshVersion] = useState(0);
 
   const [selectedDate, setSelectedDate] = useState(todayDateString());
   const [weekStart, setWeekStart] = useState(getStartOfWeek(todayDateString()));
@@ -92,7 +97,6 @@ function ReportsPage() {
   async function loadData() {
     const [
       attendanceResult,
-      serviceHoursResult,
       correctionsResult,
       programsResult,
       categoriesResult,
@@ -164,75 +168,6 @@ function ReportsPage() {
         .order("attendance_date", { ascending: false }),
 
       supabase
-        .from("attendance_service_hours")
-        .select(
-          `
-          id,
-          attendance_record_id,
-          scheduled_service_block_id,
-          unassigned_service_hour_id,
-          clock_session_id,
-          service_date,
-          start_at,
-          end_at,
-          hours,
-          notes,
-          approval_status,
-          approval_source,
-          service_categories (
-            id,
-            name
-          ),
-          lesson_topics (
-            id,
-            name
-          ),
-          staff_members (
-            id,
-            full_name
-          ),
-          attendance_records (
-            id,
-            participant_id,
-            scheduled_shift_id,
-            clock_session_id,
-            attendance_date,
-            clock_in_at,
-            clock_out_at,
-            happy_score_in,
-            happy_score_out,
-            status,
-            manually_adjusted,
-            entry_source,
-            reviewed_at,
-            manual_schedule_name,
-            participants (
-              participant_code,
-              first_name,
-              last_name,
-              age,
-              date_of_birth,
-              zip_code,
-              include_in_grant_reporting,
-              programs (
-                id,
-                name
-              )
-            ),
-            scheduled_shifts (
-              title,
-              shift_date,
-              start_time,
-              end_time
-            )
-          )
-        `
-        )
-        .eq("approval_status", "approved")
-        .order("service_date", { ascending: false })
-        .order("start_at", { ascending: false }),
-
-      supabase
         .from("attendance_time_corrections")
         .select(
           "id, attendance_record_id, clock_session_id, is_legacy, created_at"
@@ -262,13 +197,6 @@ function ReportsPage() {
       alert(attendanceResult.error.message);
     } else {
       setAttendanceRows(attendanceResult.data || []);
-    }
-
-    if (serviceHoursResult.error) {
-      console.error("Error loading service hour rows:", serviceHoursResult.error);
-      alert(serviceHoursResult.error.message);
-    } else {
-      setServiceRows(serviceHoursResult.data || []);
     }
 
     if (correctionsResult.error) {
@@ -309,10 +237,65 @@ function ReportsPage() {
     return () => window.clearTimeout(loadTimer);
   }, []);
 
+  const currentGrantRange = `${grantStartDate || "all"}|${
+    grantEndDate || "all"
+  }`;
+
+  useEffect(() => {
+    if (activeTab !== "grant") return undefined;
+
+    let cancelled = false;
+
+    async function loadGrantRows() {
+      setGrantRowsLoading(true);
+      setGrantRowsError("");
+      setLoadedGrantRange("");
+      setServiceRows([]);
+
+      try {
+        const rows = await fetchApprovedGrantServiceHours({
+          client: supabase,
+          startDate: grantStartDate,
+          endDate: grantEndDate,
+        });
+
+        if (cancelled) return;
+
+        setServiceRows(rows);
+        setLoadedGrantRange(currentGrantRange);
+      } catch (error) {
+        if (cancelled) return;
+
+        console.error("Error loading complete grant data:", error);
+        setGrantRowsError(error.message);
+      } finally {
+        if (!cancelled) {
+          setGrantRowsLoading(false);
+        }
+      }
+    }
+
+    const loadTimer = window.setTimeout(loadGrantRows, 0);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(loadTimer);
+    };
+  }, [
+    activeTab,
+    currentGrantRange,
+    grantEndDate,
+    grantRefreshVersion,
+    grantStartDate,
+  ]);
+
   async function refreshReports() {
     setLoading(true);
     await autoMarkAbsencesForEndedShifts();
     await loadData();
+    if (activeTab === "grant") {
+      setGrantRefreshVersion((version) => version + 1);
+    }
     setLoading(false);
   }
 
@@ -878,6 +861,18 @@ function ReportsPage() {
   }
 
   function exportGrantExcel() {
+    if (loadedGrantRange !== currentGrantRange || grantRowsLoading) {
+      alert("Please wait until all grant report data has finished loading.");
+      return;
+    }
+
+    if (grantRowsError) {
+      alert(
+        "The complete grant report data could not be loaded. Please refresh and try again."
+      );
+      return;
+    }
+
     if (grantExportRows.length === 0) {
       alert(
         "There is no grant report information to download for the selected dates and filters."
@@ -2106,11 +2101,25 @@ function ReportsPage() {
                 </p>
               </div>
 
-              <Button onClick={exportGrantExcel}>
+              <Button
+                onClick={exportGrantExcel}
+                disabled={
+                  grantRowsLoading || loadedGrantRange !== currentGrantRange
+                }
+              >
                 <Download size={17} />
-                Export Grant Template
+                {grantRowsLoading
+                  ? "Loading Grant Data..."
+                  : "Export Grant Template"}
               </Button>
             </div>
+
+            {grantRowsError && (
+              <div className="form-error" role="alert">
+                The complete grant report data could not be loaded. Please refresh
+                and try again. No export was created.
+              </div>
+            )}
 
             <div className="toolbar toolbar--wrap report-filter-toolbar">
               <Input
