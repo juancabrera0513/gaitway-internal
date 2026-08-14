@@ -4,6 +4,14 @@ import { supabase } from "../../lib/supabaseClient";
 import { autoMarkAbsencesForEndedShifts } from "../../lib/attendanceAutomation";
 import { recalculateAttendanceServiceHours } from "../../lib/serviceHours";
 import {
+  buildServiceAllocations,
+  createServiceAllocationForFirstGap,
+  getServiceEditorSummary,
+  resolveEditedDateTime,
+  saveAttendanceServiceEdit,
+  validateAttendanceServiceEdit,
+} from "../../lib/attendanceServiceEditor";
+import {
   getAttendanceCorrections,
   getAttendanceLabels,
   getCorrectionChanges,
@@ -18,8 +26,6 @@ const statusOptions = ["present", "late", "absent", "make_up"];
 const LATE_GRACE_PERIOD_MINUTES = 15;
 
 const emptyEditForm = {
-  clock_in_at: "",
-  clock_out_at: "",
   happy_score_in: "",
   happy_score_out: "",
   status: "",
@@ -40,11 +46,21 @@ const emptyManualForm = {
   adjustment_reason: "",
 };
 
+const emptyServiceEditForm = {
+  clock_in_at: "",
+  clock_out_at: "",
+  allocations: [],
+  adjustment_reason: "",
+};
+
 function AttendancePage() {
   const [records, setRecords] = useState([]);
   const [timeCorrections, setTimeCorrections] = useState([]);
   const [participants, setParticipants] = useState([]);
   const [scheduleAssignments, setScheduleAssignments] = useState([]);
+  const [serviceCategories, setServiceCategories] = useState([]);
+  const [lessonTopics, setLessonTopics] = useState([]);
+  const [staffMembers, setStaffMembers] = useState([]);
 
   const [search, setSearch] = useState("");
   const [participantFilter, setParticipantFilter] = useState("");
@@ -54,11 +70,14 @@ function AttendancePage() {
 
   const [editingRecord, setEditingRecord] = useState(null);
   const [editForm, setEditForm] = useState(emptyEditForm);
+  const [serviceEditingRecord, setServiceEditingRecord] = useState(null);
+  const [serviceEditForm, setServiceEditForm] = useState(emptyServiceEditForm);
   const [showManualForm, setShowManualForm] = useState(false);
   const [manualForm, setManualForm] = useState(emptyManualForm);
   const [saving, setSaving] = useState(false);
 
   const editFormRef = useRef(null);
+  const serviceEditFormRef = useRef(null);
   const manualFormRef = useRef(null);
 
   async function initAttendancePage() {
@@ -74,6 +93,9 @@ function AttendancePage() {
       correctionsResult,
       participantsResult,
       schedulesResult,
+      categoriesResult,
+      topicsResult,
+      staffResult,
     ] = await Promise.all([
       supabase
         .from("attendance_records")
@@ -97,6 +119,7 @@ function AttendancePage() {
           manual_schedule_name,
           adjustment_reason,
           created_at,
+          updated_at,
           participants (
             participant_code,
             first_name,
@@ -113,15 +136,28 @@ function AttendancePage() {
           ),
           attendance_service_hours (
             id,
+            scheduled_service_block_id,
+            unassigned_service_hour_id,
+            service_category_id,
+            lesson_topic_id,
+            staff_member_id,
             service_date,
             start_at,
             end_at,
             hours,
+            notes,
+            approval_source,
             service_categories (
+              id,
               name
             ),
             lesson_topics (
+              id,
               name
+            ),
+            staff_members (
+              id,
+              full_name
             )
           )
         `
@@ -178,6 +214,21 @@ function AttendancePage() {
         )
         .eq("scheduled_shifts.is_cancelled", false)
         .order("scheduled_shift_id", { ascending: false }),
+
+      supabase
+        .from("service_categories")
+        .select("id, name, is_active")
+        .order("name", { ascending: true }),
+
+      supabase
+        .from("lesson_topics")
+        .select("id, name, is_active")
+        .order("name", { ascending: true }),
+
+      supabase
+        .from("staff_members")
+        .select("id, full_name, is_active")
+        .order("full_name", { ascending: true }),
     ]);
 
     if (recordsResult.error) {
@@ -210,6 +261,24 @@ function AttendancePage() {
     } else {
       setScheduleAssignments(schedulesResult.data || []);
     }
+
+    if (categoriesResult.error) {
+      console.error("Error loading service categories:", categoriesResult.error);
+    } else {
+      setServiceCategories(categoriesResult.data || []);
+    }
+
+    if (topicsResult.error) {
+      console.error("Error loading lesson topics:", topicsResult.error);
+    } else {
+      setLessonTopics(topicsResult.data || []);
+    }
+
+    if (staffResult.error) {
+      console.error("Error loading staff members:", staffResult.error);
+    } else {
+      setStaffMembers(staffResult.data || []);
+    }
   }
 
   async function refreshAttendance() {
@@ -231,15 +300,22 @@ function AttendancePage() {
   }, []);
 
   useEffect(() => {
-    const activeFormRef = editingRecord ? editFormRef : manualFormRef;
+    const activeFormRef = editingRecord
+      ? editFormRef
+      : serviceEditingRecord
+      ? serviceEditFormRef
+      : manualFormRef;
 
-    if ((editingRecord || showManualForm) && activeFormRef.current) {
+    if (
+      (editingRecord || serviceEditingRecord || showManualForm) &&
+      activeFormRef.current
+    ) {
       activeFormRef.current.scrollIntoView({
         behavior: "smooth",
         block: "start",
       });
     }
-  }, [editingRecord, showManualForm]);
+  }, [editingRecord, serviceEditingRecord, showManualForm]);
 
   const filteredRecords = useMemo(() => {
     const searchValue = search.trim().toLowerCase();
@@ -272,6 +348,14 @@ function AttendancePage() {
       );
     });
   }, [records, search, participantFilter, statusFilter, dateFilter]);
+
+  const serviceEditSummary = useMemo(() => {
+    return getServiceEditorSummary({
+      clockInAt: serviceEditForm.clock_in_at,
+      clockOutAt: serviceEditForm.clock_out_at,
+      allocations: serviceEditForm.allocations,
+    });
+  }, [serviceEditForm]);
 
   const manualScheduleOptions = useMemo(() => {
     return scheduleAssignments
@@ -440,6 +524,16 @@ function AttendancePage() {
     return `${total.toFixed(2)} hrs`;
   }
 
+  function formatMinutes(totalMinutes) {
+    const safeMinutes = Math.max(0, Number(totalMinutes || 0));
+    const hours = Math.floor(safeMinutes / 60);
+    const minutes = safeMinutes % 60;
+
+    if (hours > 0 && minutes > 0) return `${hours}h ${minutes}m`;
+    if (hours > 0) return `${hours}h`;
+    return `${minutes}m`;
+  }
+
   function formatServiceHourLabel(row) {
     const category = row.service_categories?.name || "Service";
     const topic = row.lesson_topics?.name;
@@ -487,12 +581,6 @@ function AttendancePage() {
     return localDate.toISOString().slice(0, 16);
   }
 
-  function fromDatetimeLocal(value) {
-    if (!value) return null;
-
-    return new Date(value).toISOString();
-  }
-
   function getScheduleName(record) {
     return (
       record.scheduled_shifts?.title ||
@@ -533,11 +621,11 @@ function AttendancePage() {
   }
 
   function openEditForm(record) {
+    setServiceEditingRecord(null);
+    setShowManualForm(false);
     setEditingRecord(record);
 
     setEditForm({
-      clock_in_at: toDatetimeLocal(record.clock_in_at),
-      clock_out_at: toDatetimeLocal(record.clock_out_at),
       happy_score_in: record.happy_score_in ?? "",
       happy_score_out: record.happy_score_out ?? "",
       status: statusOptions.includes(record.status) ? record.status : "present",
@@ -558,8 +646,67 @@ function AttendancePage() {
     }));
   }
 
+  function openServiceEditForm(record) {
+    setEditingRecord(null);
+    setShowManualForm(false);
+    setServiceEditingRecord(record);
+    setServiceEditForm({
+      clock_in_at: toDatetimeLocal(record.clock_in_at),
+      clock_out_at: toDatetimeLocal(record.clock_out_at),
+      allocations: buildServiceAllocations(record.attendance_service_hours),
+      adjustment_reason: "",
+    });
+  }
+
+  function closeServiceEditForm() {
+    setServiceEditingRecord(null);
+    setServiceEditForm(emptyServiceEditForm);
+  }
+
+  function updateServiceEditField(field, value) {
+    setServiceEditForm((current) => ({
+      ...current,
+      [field]: value,
+    }));
+  }
+
+  function updateServiceAllocation(index, field, value) {
+    setServiceEditForm((current) => ({
+      ...current,
+      allocations: current.allocations.map((allocation, allocationIndex) =>
+        allocationIndex === index
+          ? { ...allocation, [field]: value }
+          : allocation
+      ),
+    }));
+  }
+
+  function addServiceAllocation() {
+    setServiceEditForm((current) => ({
+      ...current,
+      allocations: [
+        ...current.allocations,
+        createServiceAllocationForFirstGap({
+          clockInAt: current.clock_in_at,
+          clockOutAt: current.clock_out_at,
+          allocations: current.allocations,
+        }),
+      ],
+    }));
+  }
+
+  function removeServiceAllocation(index) {
+    setServiceEditForm((current) => ({
+      ...current,
+      allocations: current.allocations.filter(
+        (_, allocationIndex) => allocationIndex !== index
+      ),
+    }));
+  }
+
   function openManualForm() {
     setEditingRecord(null);
+    setServiceEditingRecord(null);
     setShowManualForm(true);
     setManualForm(emptyManualForm);
   }
@@ -610,6 +757,64 @@ function AttendancePage() {
     });
   }
 
+  async function handleSaveAttendanceServices(event) {
+    event.preventDefault();
+
+    if (!serviceEditingRecord) return;
+
+    const validation = validateAttendanceServiceEdit({
+      clockInAt: serviceEditForm.clock_in_at,
+      clockOutAt: serviceEditForm.clock_out_at,
+      allocations: serviceEditForm.allocations,
+      reason: serviceEditForm.adjustment_reason,
+    });
+
+    if (!validation.isValid) {
+      alert(validation.errors.join("\n"));
+      return;
+    }
+
+    setSaving(true);
+
+    try {
+      const result = await saveAttendanceServiceEdit({
+        client: supabase,
+        attendanceRecordId: serviceEditingRecord.id,
+        expectedUpdatedAt: serviceEditingRecord.updated_at,
+        clockInAt: resolveEditedDateTime(
+          serviceEditForm.clock_in_at,
+          serviceEditingRecord.clock_in_at
+        ),
+        clockOutAt: resolveEditedDateTime(
+          serviceEditForm.clock_out_at,
+          serviceEditingRecord.clock_out_at
+        ),
+        allocations: serviceEditForm.allocations,
+        reason: serviceEditForm.adjustment_reason,
+      });
+
+      if (!result.success) {
+        console.error(
+          "Error saving attendance and service hours:",
+          result.error
+        );
+        alert(
+          result.error?.message ||
+            "The changes could not be saved. The original record was preserved."
+        );
+        return;
+      }
+
+      closeServiceEditForm();
+      await refreshAttendance();
+    } catch (error) {
+      console.error("Error saving attendance and service hours:", error);
+      alert("The changes could not be saved. The original record was preserved.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function handleSaveEdit(event) {
     event.preventDefault();
 
@@ -622,25 +827,12 @@ function AttendancePage() {
 
     setSaving(true);
 
-    const clockInAt = fromDatetimeLocal(editForm.clock_in_at);
-    const clockOutAt = fromDatetimeLocal(editForm.clock_out_at);
-
-    if (
-      clockInAt &&
-      clockOutAt &&
-      new Date(clockOutAt) <= new Date(clockInAt)
-    ) {
-      setSaving(false);
-      alert("Clock out must be after clock in.");
-      return;
-    }
-
     const { data: updatedRecordId, error } = await supabase.rpc(
       "update_attendance_record_with_audit",
       {
         p_attendance_record_id: editingRecord.id,
-        p_clock_in_at: clockInAt,
-        p_clock_out_at: clockOutAt,
+        p_clock_in_at: editingRecord.clock_in_at,
+        p_clock_out_at: editingRecord.clock_out_at,
         p_happy_score_in: editForm.happy_score_in
           ? Number(editForm.happy_score_in)
           : null,
@@ -680,21 +872,6 @@ function AttendancePage() {
         .update({ status: editForm.status })
         .eq("scheduled_shift_id", editingRecord.scheduled_shift_id)
         .eq("participant_id", editingRecord.participant_id);
-    }
-
-    const recalculationResult = await recalculateAttendanceServiceHours(
-      editingRecord.id
-    );
-
-    if (!recalculationResult.success) {
-      console.error(
-        "Service hours recalculation failed:",
-        recalculationResult.error
-      );
-
-      alert(
-        "Attendance was updated, but service hours could not be refreshed. Please review this record."
-      );
     }
 
     setSaving(false);
@@ -1269,6 +1446,276 @@ function AttendancePage() {
         </div>
       )}
 
+      {serviceEditingRecord && (
+        <div ref={serviceEditFormRef}>
+          <Card>
+            <div className="page__header">
+              <div>
+                <p className="eyebrow">Review / Correction</p>
+                <h3>
+                  Edit Time &amp; Services: {serviceEditingRecord.participants?.participant_code} ·{" "}
+                  {serviceEditingRecord.participants?.first_name}{" "}
+                  {serviceEditingRecord.participants?.last_name}
+                </h3>
+                <p className="muted">
+                  Update the participant&apos;s punch and service allocation in one
+                  place. This affects only this attendance record.
+                </p>
+              </div>
+
+              <Button variant="ghost" onClick={closeServiceEditForm}>
+                Cancel
+              </Button>
+            </div>
+
+            <form onSubmit={handleSaveAttendanceServices}>
+              <div className="form-grid">
+                <Input
+                  id="service-edit-clock-in"
+                  label="Clock In"
+                  type="datetime-local"
+                  value={serviceEditForm.clock_in_at}
+                  onChange={(event) =>
+                    updateServiceEditField("clock_in_at", event.target.value)
+                  }
+                  required
+                />
+
+                <Input
+                  id="service-edit-clock-out"
+                  label="Clock Out"
+                  type="datetime-local"
+                  value={serviceEditForm.clock_out_at}
+                  onChange={(event) =>
+                    updateServiceEditField("clock_out_at", event.target.value)
+                  }
+                  required
+                />
+              </div>
+
+              <div className="allocation-summary">
+                <div>
+                  <span>Available</span>
+                  <strong>
+                    {formatMinutes(serviceEditSummary.availableMinutes)}
+                  </strong>
+                </div>
+
+                <div>
+                  <span>Assigned</span>
+                  <strong>{formatMinutes(serviceEditSummary.assignedMinutes)}</strong>
+                </div>
+
+                <div
+                  className={
+                    serviceEditSummary.remainingMinutes < 0
+                      ? "allocation-summary__remaining allocation-summary__remaining--over"
+                      : serviceEditSummary.remainingMinutes === 0
+                      ? "allocation-summary__remaining allocation-summary__remaining--complete"
+                      : "allocation-summary__remaining"
+                  }
+                >
+                  <span>
+                    {serviceEditSummary.remainingMinutes < 0
+                      ? "Over Assigned"
+                      : "Remaining"}
+                  </span>
+                  <strong>
+                    {serviceEditSummary.remainingMinutes < 0
+                      ? formatMinutes(
+                          Math.abs(serviceEditSummary.remainingMinutes)
+                        )
+                      : formatMinutes(serviceEditSummary.remainingMinutes)}
+                  </strong>
+                </div>
+              </div>
+
+              <div className="allocation-list">
+                {serviceEditForm.allocations.length === 0 && (
+                  <div className="empty-state">
+                    <p>No service allocations are currently assigned.</p>
+                    <span>
+                      Add a service below or leave the time remaining for review in
+                      Unassigned Hours.
+                    </span>
+                  </div>
+                )}
+
+                {serviceEditForm.allocations.map((allocation, index) => (
+                  <div className="allocation-card" key={index}>
+                    <div className="allocation-card__header">
+                      <h4>Service {index + 1}</h4>
+
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        onClick={() => removeServiceAllocation(index)}
+                      >
+                        <Trash2 size={15} />
+                        Remove
+                      </Button>
+                    </div>
+
+                    <div className="allocation-card__fields allocation-card__fields--service-editor">
+                      <Input
+                        id={`service-edit-start-${index}`}
+                        label="Service Start"
+                        type="datetime-local"
+                        value={allocation.start_at}
+                        onChange={(event) =>
+                          updateServiceAllocation(
+                            index,
+                            "start_at",
+                            event.target.value
+                          )
+                        }
+                        required
+                      />
+
+                      <Select
+                        id={`service-edit-category-${index}`}
+                        label="Service Category"
+                        value={allocation.service_category_id}
+                        onChange={(event) =>
+                          updateServiceAllocation(
+                            index,
+                            "service_category_id",
+                            event.target.value
+                          )
+                        }
+                        required
+                      >
+                        <option value="">Select category</option>
+                        {serviceCategories.map((category) => (
+                          <option key={category.id} value={category.id}>
+                            {category.name}
+                            {category.is_active ? "" : " (Inactive)"}
+                          </option>
+                        ))}
+                      </Select>
+
+                      <label className="field allocation-minutes">
+                        <span className="field__label">Minutes</span>
+                        <div className="allocation-minutes__input">
+                          <input
+                            className="input"
+                            type="number"
+                            min="1"
+                            step="1"
+                            value={allocation.minutes}
+                            onChange={(event) =>
+                              updateServiceAllocation(
+                                index,
+                                "minutes",
+                                event.target.value
+                              )
+                            }
+                            required
+                          />
+                          <span>min</span>
+                        </div>
+                      </label>
+
+                      <Select
+                        id={`service-edit-topic-${index}`}
+                        label="Lesson Details"
+                        value={allocation.lesson_topic_id}
+                        onChange={(event) =>
+                          updateServiceAllocation(
+                            index,
+                            "lesson_topic_id",
+                            event.target.value
+                          )
+                        }
+                      >
+                        <option value="">None</option>
+                        {lessonTopics.map((topic) => (
+                          <option key={topic.id} value={topic.id}>
+                            {topic.name}
+                            {topic.is_active ? "" : " (Inactive)"}
+                          </option>
+                        ))}
+                      </Select>
+
+                      <Select
+                        id={`service-edit-staff-${index}`}
+                        label="GaitWay Mentor/Coach"
+                        value={allocation.staff_member_id}
+                        onChange={(event) =>
+                          updateServiceAllocation(
+                            index,
+                            "staff_member_id",
+                            event.target.value
+                          )
+                        }
+                      >
+                        <option value="">None</option>
+                        {staffMembers.map((staffMember) => (
+                          <option key={staffMember.id} value={staffMember.id}>
+                            {staffMember.full_name}
+                            {staffMember.is_active ? "" : " (Inactive)"}
+                          </option>
+                        ))}
+                      </Select>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="allocation-footer service-editor-footer">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={addServiceAllocation}
+                >
+                  <Plus size={16} />
+                  Add Service
+                </Button>
+
+                <label className="field allocation-notes">
+                  <span className="field__label">
+                    Review / Correction Reason
+                  </span>
+                  <textarea
+                    className="input textarea"
+                    value={serviceEditForm.adjustment_reason}
+                    onChange={(event) =>
+                      updateServiceEditField(
+                        "adjustment_reason",
+                        event.target.value
+                      )
+                    }
+                    placeholder="Explain what was corrected and why."
+                    required
+                  />
+                </label>
+              </div>
+
+              <p className="muted service-editor-help">
+                Any remaining minutes will stay available in Unassigned Hours.
+                Changing Clock In or Clock Out will be recorded as a Time
+                Correction; changing only service details will be recorded as
+                Reviewed.
+              </p>
+
+              <div className="form-actions">
+                <Button type="submit" disabled={saving}>
+                  {saving ? "Saving..." : "Save Time & Services"}
+                </Button>
+
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={closeServiceEditForm}
+                >
+                  Cancel
+                </Button>
+              </div>
+            </form>
+          </Card>
+        </div>
+      )}
+
       {editingRecord && (
         <div ref={editFormRef}>
           <Card>
@@ -1276,7 +1723,7 @@ function AttendancePage() {
               <div>
                 <p className="eyebrow">Review / Correction</p>
                 <h3>
-                  Edit Attendance: {editingRecord.participants?.participant_code} ·{" "}
+                  Edit Details: {editingRecord.participants?.participant_code} ·{" "}
                   {editingRecord.participants?.first_name}{" "}
                   {editingRecord.participants?.last_name}
                 </h3>
@@ -1289,26 +1736,6 @@ function AttendancePage() {
 
             <form onSubmit={handleSaveEdit}>
               <div className="form-grid">
-                <Input
-                  id="edit-clock-in"
-                  label="Clock In"
-                  type="datetime-local"
-                  value={editForm.clock_in_at}
-                  onChange={(event) =>
-                    updateEditField("clock_in_at", event.target.value)
-                  }
-                />
-
-                <Input
-                  id="edit-clock-out"
-                  label="Clock Out"
-                  type="datetime-local"
-                  value={editForm.clock_out_at}
-                  onChange={(event) =>
-                    updateEditField("clock_out_at", event.target.value)
-                  }
-                />
-
                 <Select
                   id="edit-happy-in"
                   label="Happy Score In"
@@ -1387,7 +1814,7 @@ function AttendancePage() {
 
               <div className="form-actions">
                 <Button type="submit" disabled={saving}>
-                  {saving ? "Saving..." : "Save Review"}
+                  {saving ? "Saving..." : "Save Details"}
                 </Button>
 
                 <Button type="button" variant="secondary" onClick={closeEditForm}>
@@ -1497,7 +1924,16 @@ function AttendancePage() {
                         disabled={saving}
                       >
                         <Edit size={16} />
-                        Edit
+                        Edit Details
+                      </Button>
+
+                      <Button
+                        variant="secondary"
+                        onClick={() => openServiceEditForm(record)}
+                        disabled={saving}
+                      >
+                        <Edit size={16} />
+                        Edit Time &amp; Services
                       </Button>
 
                       <Button
@@ -1599,7 +2035,16 @@ function AttendancePage() {
                     disabled={saving}
                   >
                     <Edit size={16} />
-                    Edit
+                    Edit Details
+                  </Button>
+
+                  <Button
+                    variant="secondary"
+                    onClick={() => openServiceEditForm(record)}
+                    disabled={saving}
+                  >
+                    <Edit size={16} />
+                    Edit Time &amp; Services
                   </Button>
 
                   <Button

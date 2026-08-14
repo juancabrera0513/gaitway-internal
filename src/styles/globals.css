@@ -2488,6 +2488,15 @@ th {
   color: var(--primary);
 }
 
+.allocation-summary__remaining--over {
+  border-color: #d88181 !important;
+  background: #fff0f0 !important;
+}
+
+.allocation-summary__remaining--over strong {
+  color: #a32121;
+}
+
 .allocation-list {
   display: grid;
   gap: 14px;
@@ -2557,6 +2566,18 @@ th {
   max-width: 680px;
   justify-self: end;
   width: 100%;
+}
+
+.service-editor-help {
+  line-height: 1.5;
+}
+
+.allocation-card__fields--service-editor {
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+}
+
+.service-editor-footer {
+  margin-bottom: 12px;
 }
 
 .unassigned-hours-list {

@@ -81,6 +81,7 @@ async function loadAttendanceRecord(attendanceRecordId) {
       clock_out_at,
       status,
       manually_adjusted,
+      service_hours_overridden,
       scheduled_shifts (
         id,
         shift_date,
@@ -523,6 +524,14 @@ export async function recalculateAttendanceServiceHours(attendanceRecordId) {
     return {
       success: false,
       error: loadError,
+    };
+  }
+
+  if (attendance.service_hours_overridden) {
+    return {
+      success: true,
+      error: null,
+      preservedManualAllocation: true,
     };
   }
 
