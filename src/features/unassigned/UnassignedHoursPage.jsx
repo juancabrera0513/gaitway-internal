@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CheckCircle, EyeOff, Plus, RefreshCcw, Save, Trash2 } from "lucide-react";
 import { supabase } from "../../lib/supabaseClient";
+import { buildServiceEditorRpcAllocations } from "../../lib/attendanceServiceEditor";
 import Card from "../../components/ui/Card";
 import Button from "../../components/ui/Button";
 import Select from "../../components/ui/Select";
@@ -320,22 +321,46 @@ function UnassignedHoursPage() {
       return;
     }
 
-    let cursor = new Date(updatedRow.start_at);
-    const serviceHourRows = allocations.map((allocation) => {
-      const startAt = new Date(cursor);
-      cursor = new Date(cursor.getTime() + Number(allocation.minutes) * 60000);
+    let proposedCursor = new Date(updatedRow.start_at);
+    const normalizedAllocations = buildServiceEditorRpcAllocations(
+      allocations.map((allocation) => {
+        const startAt = new Date(proposedCursor);
+        proposedCursor = new Date(
+          proposedCursor.getTime() + Number(allocation.minutes) * 60000
+        );
+
+        return {
+          service_category_id: allocation.assigned_service_category_id,
+          lesson_topic_id: allocation.assigned_lesson_topic_id || null,
+          staff_member_id: allocation.assigned_staff_member_id || null,
+          start_at: startAt.toISOString(),
+          minutes: allocation.minutes,
+          notes: assignmentNotes,
+        };
+      }),
+      {
+        clockInAt: updatedRow.start_at,
+        clockOutAt: updatedRow.end_at,
+        fillExactRange: true,
+      }
+    );
+    const serviceHourRows = normalizedAllocations.map((allocation) => {
+      const durationHours =
+        (new Date(allocation.end_at).getTime() -
+          new Date(allocation.start_at).getTime()) /
+        3600000;
 
       return {
         attendance_record_id: updatedRow.attendance_record_id,
         scheduled_service_block_id: null,
-        service_category_id: allocation.assigned_service_category_id,
-        lesson_topic_id: allocation.assigned_lesson_topic_id || null,
-        staff_member_id: allocation.assigned_staff_member_id || null,
+        service_category_id: allocation.service_category_id,
+        lesson_topic_id: allocation.lesson_topic_id,
+        staff_member_id: allocation.staff_member_id,
         service_date: updatedRow.service_date,
-        start_at: startAt.toISOString(),
-        end_at: cursor.toISOString(),
-        hours: Number((Number(allocation.minutes) / 60).toFixed(4)),
-        notes: assignmentNotes.trim() || null,
+        start_at: allocation.start_at,
+        end_at: allocation.end_at,
+        hours: Number(durationHours.toFixed(4)),
+        notes: allocation.notes,
         unassigned_service_hour_id: updatedRow.id,
         clock_session_id:
           updatedRow.clock_session_id || selectedRow.clock_session_id || null,

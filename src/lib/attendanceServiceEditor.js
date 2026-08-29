@@ -20,6 +20,26 @@ function toDatetimeLocal(value) {
   return localDate.toISOString().slice(0, 16);
 }
 
+function isSameDisplayedMinute(firstValue, secondValue) {
+  if (!firstValue || !secondValue) return false;
+
+  return toDatetimeLocal(firstValue) === toDatetimeLocal(secondValue);
+}
+
+function isWithinOneMinute(firstValue, secondValue) {
+  const firstDate = new Date(firstValue || "");
+  const secondDate = new Date(secondValue || "");
+
+  if (
+    Number.isNaN(firstDate.getTime()) ||
+    Number.isNaN(secondDate.getTime())
+  ) {
+    return false;
+  }
+
+  return Math.abs(firstDate.getTime() - secondDate.getTime()) <= 60000;
+}
+
 export function resolveEditedDateTime(value, originalValue) {
   if (originalValue && value === toDatetimeLocal(originalValue)) {
     return originalValue;
@@ -251,8 +271,21 @@ export function validateAttendanceServiceEdit({
   };
 }
 
-export function buildServiceEditorRpcAllocations(allocations = []) {
-  return allocations
+export function buildServiceEditorRpcAllocations(
+  allocations = [],
+  {
+    clockInAt = null,
+    clockOutAt = null,
+    fillExactRange = false,
+  } = {}
+) {
+  const exactClockIn = new Date(clockInAt || "");
+  const exactClockOut = new Date(clockOutAt || "");
+  const hasExactClockIn = !Number.isNaN(exactClockIn.getTime());
+  const hasExactClockOut = !Number.isNaN(exactClockOut.getTime());
+  let previousEndAt = null;
+
+  const normalizedAllocations = allocations
     .map((allocation) => {
       const displayedOriginalStart = toDatetimeLocal(
         allocation.original_start_at
@@ -261,29 +294,90 @@ export function buildServiceEditorRpcAllocations(allocations = []) {
         allocation.original_start_at,
         allocation.original_end_at
       );
-      const startAt =
+      const preserveOriginalStart =
         allocation.original_start_at &&
-        allocation.start_at === displayedOriginalStart
-          ? new Date(allocation.original_start_at)
-          : new Date(allocation.start_at);
+        allocation.start_at === displayedOriginalStart;
+      const startAt = preserveOriginalStart
+        ? new Date(allocation.original_start_at)
+        : new Date(allocation.start_at);
       const preserveOriginalEnd =
         allocation.original_end_at &&
         allocation.start_at === displayedOriginalStart &&
         Number(allocation.minutes) === originalMinutes;
-      const endAt = preserveOriginalEnd
+
+      return {
+        allocation,
+        preserveOriginalStart,
+        preserveOriginalEnd,
+        startAt,
+      };
+    })
+    .sort((a, b) => a.startAt.getTime() - b.startAt.getTime())
+    .map(({ allocation, preserveOriginalStart, preserveOriginalEnd, startAt }) => {
+      let normalizedStartAt = startAt;
+
+      // datetime-local fields display only through the minute. When a visible
+      // boundary matches an exact punch boundary, retain the hidden seconds so
+      // the RPC never receives a service just outside the attendance window.
+      if (
+        hasExactClockIn &&
+        ((!preserveOriginalStart &&
+          isSameDisplayedMinute(normalizedStartAt, exactClockIn)) ||
+          (preserveOriginalStart &&
+            normalizedStartAt < exactClockIn &&
+            isWithinOneMinute(normalizedStartAt, exactClockIn)))
+      ) {
+        normalizedStartAt = exactClockIn;
+      } else if (
+        !preserveOriginalStart &&
+        previousEndAt &&
+        isSameDisplayedMinute(normalizedStartAt, previousEndAt)
+      ) {
+        normalizedStartAt = previousEndAt;
+      }
+
+      let normalizedEndAt = preserveOriginalEnd
         ? new Date(allocation.original_end_at)
-        : new Date(startAt.getTime() + Number(allocation.minutes) * 60000);
+        : new Date(
+            normalizedStartAt.getTime() + Number(allocation.minutes) * 60000
+          );
+
+      if (
+        hasExactClockOut &&
+        ((!preserveOriginalEnd &&
+          isSameDisplayedMinute(normalizedEndAt, exactClockOut)) ||
+          (preserveOriginalEnd &&
+            normalizedEndAt > exactClockOut &&
+            isWithinOneMinute(normalizedEndAt, exactClockOut)))
+      ) {
+        normalizedEndAt = exactClockOut;
+      }
+
+      previousEndAt = normalizedEndAt;
 
       return {
         service_category_id: allocation.service_category_id,
         lesson_topic_id: allocation.lesson_topic_id || null,
         staff_member_id: allocation.staff_member_id || null,
-        start_at: startAt.toISOString(),
-        end_at: endAt.toISOString(),
+        start_at: normalizedStartAt.toISOString(),
+        end_at: normalizedEndAt.toISOString(),
         notes: allocation.notes?.trim() || null,
       };
-    })
-    .sort((a, b) => a.start_at.localeCompare(b.start_at));
+    });
+
+  if (
+    fillExactRange &&
+    hasExactClockOut &&
+    normalizedAllocations.length > 0
+  ) {
+    const lastAllocation = normalizedAllocations.at(-1);
+
+    if (exactClockOut > new Date(lastAllocation.start_at)) {
+      lastAllocation.end_at = exactClockOut.toISOString();
+    }
+  }
+
+  return normalizedAllocations;
 }
 
 export async function saveAttendanceServiceEdit({
@@ -302,7 +396,10 @@ export async function saveAttendanceServiceEdit({
       p_expected_updated_at: expectedUpdatedAt,
       p_clock_in_at: clockInAt,
       p_clock_out_at: clockOutAt,
-      p_allocations: buildServiceEditorRpcAllocations(allocations),
+      p_allocations: buildServiceEditorRpcAllocations(allocations, {
+        clockInAt,
+        clockOutAt,
+      }),
       p_reason: reason.trim(),
     }
   );

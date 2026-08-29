@@ -178,6 +178,162 @@ test("preserves exact service timestamps when displayed values are unchanged", (
   assert.equal(preserved.end_at, "2026-07-24T17:45:23.000Z");
 });
 
+test("does not stretch a valid existing service to nearby attendance boundaries", () => {
+  const serviceStart = "2026-07-24T15:55:23.000Z";
+  const serviceEnd = "2026-07-24T17:45:23.000Z";
+  const localServiceStart = new Date(serviceStart);
+  const offset = localServiceStart.getTimezoneOffset();
+  const displayedStart = new Date(
+    localServiceStart.getTime() - offset * 60000
+  )
+    .toISOString()
+    .slice(0, 16);
+  const [preserved] = buildServiceEditorRpcAllocations(
+    [
+      {
+        service_category_id: "category-1",
+        start_at: displayedStart,
+        original_start_at: serviceStart,
+        original_end_at: serviceEnd,
+        minutes: "110",
+      },
+    ],
+    {
+      clockInAt: "2026-07-24T15:55:10.000Z",
+      clockOutAt: "2026-07-24T17:45:59.000Z",
+    }
+  );
+
+  assert.equal(preserved.start_at, serviceStart);
+  assert.equal(preserved.end_at, serviceEnd);
+});
+
+test("snaps minute-only service boundaries to exact attendance timestamps", () => {
+  const exactClockIn = "2026-08-28T19:19:51.442Z";
+  const exactClockOut = "2026-08-28T21:48:29.117Z";
+  const clockInDate = new Date(exactClockIn);
+  const offset = clockInDate.getTimezoneOffset();
+  const displayedClockIn = new Date(
+    clockInDate.getTime() - offset * 60000
+  )
+    .toISOString()
+    .slice(0, 16);
+
+  const [allocation] = buildServiceEditorRpcAllocations(
+    [
+      {
+        service_category_id: "category-1",
+        lesson_topic_id: "topic-1",
+        staff_member_id: "staff-1",
+        start_at: displayedClockIn,
+        minutes: "149",
+        notes: "",
+      },
+    ],
+    {
+      clockInAt: exactClockIn,
+      clockOutAt: exactClockOut,
+    }
+  );
+
+  assert.equal(allocation.start_at, exactClockIn);
+  assert.equal(allocation.end_at, exactClockOut);
+});
+
+test("clamps a legacy service up to one minute past attendance", () => {
+  const exactClockIn = "2026-08-28T19:19:51.442Z";
+  const exactClockOut = "2026-08-28T21:48:29.117Z";
+  const legacyServiceEnd = "2026-08-28T21:49:29.117Z";
+  const clockInDate = new Date(exactClockIn);
+  const offset = clockInDate.getTimezoneOffset();
+  const displayedClockIn = new Date(
+    clockInDate.getTime() - offset * 60000
+  )
+    .toISOString()
+    .slice(0, 16);
+
+  const [allocation] = buildServiceEditorRpcAllocations(
+    [
+      {
+        service_category_id: "category-1",
+        start_at: displayedClockIn,
+        original_start_at: exactClockIn,
+        original_end_at: legacyServiceEnd,
+        minutes: "149",
+      },
+    ],
+    {
+      clockInAt: exactClockIn,
+      clockOutAt: exactClockOut,
+    }
+  );
+
+  assert.equal(allocation.start_at, exactClockIn);
+  assert.equal(allocation.end_at, exactClockOut);
+});
+
+test("chains new services at an exact hidden-second boundary", () => {
+  const exactClockIn = "2026-08-28T19:19:51.442Z";
+  const exactClockOut = "2026-08-28T21:19:51.442Z";
+  const clockInDate = new Date(exactClockIn);
+  const offset = clockInDate.getTimezoneOffset();
+  const displayedClockIn = new Date(
+    clockInDate.getTime() - offset * 60000
+  )
+    .toISOString()
+    .slice(0, 16);
+  const displayedSecondStart = new Date(
+    clockInDate.getTime() + 60 * 60000 - offset * 60000
+  )
+    .toISOString()
+    .slice(0, 16);
+
+  const allocations = buildServiceEditorRpcAllocations(
+    [
+      {
+        service_category_id: "category-1",
+        start_at: displayedClockIn,
+        minutes: "60",
+      },
+      {
+        service_category_id: "category-2",
+        start_at: displayedSecondStart,
+        minutes: "60",
+      },
+    ],
+    {
+      clockInAt: exactClockIn,
+      clockOutAt: exactClockOut,
+    }
+  );
+
+  assert.equal(allocations[0].start_at, exactClockIn);
+  assert.equal(allocations[0].end_at, allocations[1].start_at);
+  assert.equal(allocations[1].end_at, exactClockOut);
+});
+
+test("ends a fully assigned rounded range at its exact boundary", () => {
+  const exactStart = "2026-08-28T19:19:10.000Z";
+  const exactEnd = "2026-08-28T21:47:40.000Z";
+  const [allocation] = buildServiceEditorRpcAllocations(
+    [
+      {
+        service_category_id: "category-1",
+        start_at: exactStart,
+        minutes: "149",
+      },
+    ],
+    {
+      clockInAt: exactStart,
+      clockOutAt: exactEnd,
+      fillExactRange: true,
+    }
+  );
+
+  assert.equal(allocation.start_at, exactStart);
+  assert.equal(allocation.end_at, exactEnd);
+});
+
 test("preserves exact clock timestamps when the displayed minute is unchanged", () => {
   const originalValue = "2026-07-24T15:55:23.000Z";
   const originalDate = new Date(originalValue);
