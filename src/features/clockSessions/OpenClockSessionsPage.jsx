@@ -13,6 +13,10 @@ import {
   loadClockSessionReviewOptions,
   resolveReviewedClockSession,
 } from "../../lib/clockSessions";
+import {
+  resolveEditedDateTime,
+  toDatetimeLocal,
+} from "../../lib/minutePrecisionDateTime";
 import Card from "../../components/ui/Card";
 import Button from "../../components/ui/Button";
 import Input from "../../components/ui/Input";
@@ -189,8 +193,14 @@ function OpenClockSessionsPage() {
       return;
     }
 
-    const clockInAt = fromDatetimeLocal(reviewForm.clock_in_at);
-    const clockOutAt = fromDatetimeLocal(reviewForm.clock_out_at);
+    const clockInAt = resolveEditedDateTime(
+      reviewForm.clock_in_at,
+      reviewSession.clock_in_at
+    );
+    const clockOutAt = resolveEditedDateTime(
+      reviewForm.clock_out_at,
+      reviewSession.clock_out_at
+    );
 
     if (new Date(clockOutAt) <= new Date(clockInAt)) {
       alert("Clock out time must be after clock in time.");
@@ -291,7 +301,10 @@ function OpenClockSessionsPage() {
       happyScoreOut: Number(closeForm.happy_score_out),
       closeReason: "manual_staff_close",
       notes: closeForm.notes.trim(),
-      clockOutAtOverride: fromDatetimeLocal(closeForm.actual_clock_out_at),
+      clockOutAtOverride: resolveEditedDateTime(
+        closeForm.actual_clock_out_at,
+        null
+      ),
     });
 
     setSaving(false);
@@ -330,8 +343,14 @@ function OpenClockSessionsPage() {
       return;
     }
 
-    const reviewedClockInAt = fromDatetimeLocal(reviewForm.clock_in_at);
-    const reviewedClockOutAt = fromDatetimeLocal(reviewForm.clock_out_at);
+    const reviewedClockInAt = resolveEditedDateTime(
+      reviewForm.clock_in_at,
+      reviewSession.clock_in_at
+    );
+    const reviewedClockOutAt = resolveEditedDateTime(
+      reviewForm.clock_out_at,
+      reviewSession.clock_out_at
+    );
 
     if (new Date(reviewedClockOutAt) <= new Date(reviewedClockInAt)) {
       alert("Clock out time must be after clock in time.");
@@ -384,22 +403,6 @@ function OpenClockSessionsPage() {
     } else {
       alert("The attendance was reviewed and saved.");
     }
-  }
-
-  function toDatetimeLocal(value) {
-    if (!value) return "";
-
-    const date = new Date(value);
-    const offset = date.getTimezoneOffset();
-    const localDate = new Date(date.getTime() - offset * 60 * 1000);
-
-    return localDate.toISOString().slice(0, 16);
-  }
-
-  function fromDatetimeLocal(value) {
-    if (!value) return null;
-
-    return new Date(value).toISOString();
   }
 
   function formatDate(value) {

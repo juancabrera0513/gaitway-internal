@@ -5,9 +5,13 @@ import {
   buildServiceEditorRpcAllocations,
   createServiceAllocationForFirstGap,
   getServiceEditorSummary,
+  isAttendanceServiceMetadataOnlyEdit,
   resolveEditedDateTime,
   saveAttendanceServiceEdit,
+  saveAttendanceServiceMetadataEdit,
+  toDatetimeLocal,
   validateAttendanceServiceEdit,
+  validateAttendanceServiceMetadataEdit,
 } from "./attendanceServiceEditor.js";
 
 test("builds editable allocations in chronological order without moving them", () => {
@@ -60,6 +64,77 @@ test("summarizes available, assigned, and remaining minutes", () => {
     assignedMinutes: 90,
     remainingMinutes: 20,
   });
+});
+
+test("shows the reported attendance case as fully assigned on the minute grid", () => {
+  const exactClockIn = "2026-08-28T19:19:51.442Z";
+  const exactClockOut = "2026-08-28T21:48:29.117Z";
+  const allocations = buildServiceAllocations([
+    {
+      id: "service-1",
+      start_at: exactClockIn,
+      end_at: exactClockOut,
+      hours: 2.48,
+      service_category_id: "category-1",
+    },
+  ]);
+
+  assert.equal(allocations[0].minutes, "149");
+  assert.deepEqual(
+    getServiceEditorSummary({
+      clockInAt: exactClockIn,
+      clockOutAt: exactClockOut,
+      allocations,
+    }),
+    {
+      availableMinutes: 149,
+      assignedMinutes: 149,
+      remainingMinutes: 0,
+    }
+  );
+
+  const [rpcAllocation] = buildServiceEditorRpcAllocations(allocations, {
+    clockInAt: exactClockIn,
+    clockOutAt: exactClockOut,
+  });
+
+  assert.equal(rpcAllocation.start_at, exactClockIn);
+  assert.equal(rpcAllocation.end_at, exactClockOut);
+});
+
+test("keeps contiguous multi-service totals aligned with visible attendance minutes", () => {
+  const clockInAt = "2026-08-28T19:19:51.442Z";
+  const serviceBoundary = "2026-08-28T20:19:51.442Z";
+  const clockOutAt = "2026-08-28T20:49:29.117Z";
+  const allocations = buildServiceAllocations([
+    {
+      id: "service-1",
+      start_at: clockInAt,
+      end_at: serviceBoundary,
+      hours: 1,
+      service_category_id: "category-1",
+    },
+    {
+      id: "service-2",
+      start_at: serviceBoundary,
+      end_at: clockOutAt,
+      hours: 0.49,
+      service_category_id: "category-2",
+    },
+  ]);
+
+  assert.deepEqual(
+    allocations.map((allocation) => allocation.minutes),
+    ["60", "30"]
+  );
+  assert.deepEqual(
+    getServiceEditorSummary({ clockInAt, clockOutAt, allocations }),
+    {
+      availableMinutes: 90,
+      assignedMinutes: 90,
+      remainingMinutes: 0,
+    }
+  );
 });
 
 test("starts a new service in the first uncovered interval", () => {
@@ -240,7 +315,7 @@ test("snaps minute-only service boundaries to exact attendance timestamps", () =
   assert.equal(allocation.end_at, exactClockOut);
 });
 
-test("clamps a legacy service up to one minute past attendance", () => {
+test("does not silently clamp a legacy service outside attendance", () => {
   const exactClockIn = "2026-08-28T19:19:51.442Z";
   const exactClockOut = "2026-08-28T21:48:29.117Z";
   const legacyServiceEnd = "2026-08-28T21:49:29.117Z";
@@ -259,7 +334,7 @@ test("clamps a legacy service up to one minute past attendance", () => {
         start_at: displayedClockIn,
         original_start_at: exactClockIn,
         original_end_at: legacyServiceEnd,
-        minutes: "149",
+        minutes: "150",
       },
     ],
     {
@@ -269,7 +344,71 @@ test("clamps a legacy service up to one minute past attendance", () => {
   );
 
   assert.equal(allocation.start_at, exactClockIn);
-  assert.equal(allocation.end_at, exactClockOut);
+  assert.equal(allocation.end_at, legacyServiceEnd);
+});
+
+test("recognizes metadata-only edits without validating legacy time ranges", () => {
+  const exactClockIn = "2026-08-28T19:19:51.442Z";
+  const exactClockOut = "2026-08-28T21:48:29.117Z";
+  const legacyServiceEnd = "2026-08-28T21:49:29.117Z";
+  const allocations = buildServiceAllocations([
+    {
+      id: "service-legacy",
+      start_at: exactClockIn,
+      end_at: legacyServiceEnd,
+      hours: 2.4938,
+      service_category_id: "category-1",
+      lesson_topic_id: "topic-new",
+    },
+  ]);
+
+  assert.equal(
+    isAttendanceServiceMetadataOnlyEdit({
+      clockInAt: toDatetimeLocal(exactClockIn),
+      clockOutAt: toDatetimeLocal(exactClockOut),
+      originalClockInAt: exactClockIn,
+      originalClockOutAt: exactClockOut,
+      originalAllocationCount: 1,
+      allocations,
+    }),
+    true
+  );
+
+  assert.deepEqual(
+    validateAttendanceServiceMetadataEdit({
+      allocations,
+      reason: "Added the missing lesson detail",
+    }),
+    { errors: [], isValid: true }
+  );
+});
+
+test("uses the full correction path after a visible time change", () => {
+  const exactClockIn = "2026-08-28T19:19:51.442Z";
+  const exactClockOut = "2026-08-28T21:48:29.117Z";
+  const allocations = buildServiceAllocations([
+    {
+      id: "service-1",
+      start_at: exactClockIn,
+      end_at: exactClockOut,
+      hours: 2.48,
+      service_category_id: "category-1",
+    },
+  ]);
+
+  allocations[0].minutes = "148";
+
+  assert.equal(
+    isAttendanceServiceMetadataOnlyEdit({
+      clockInAt: toDatetimeLocal(exactClockIn),
+      clockOutAt: toDatetimeLocal(exactClockOut),
+      originalClockInAt: exactClockIn,
+      originalClockOutAt: exactClockOut,
+      originalAllocationCount: 1,
+      allocations,
+    }),
+    false
+  );
 });
 
 test("chains new services at an exact hidden-second boundary", () => {
@@ -369,4 +508,48 @@ test("saves through the atomic attendance RPC", async () => {
   assert.deepEqual(rpcPayload.p_allocations, []);
   assert.equal(result.success, true);
   assert.equal(result.attendanceRecordId, "attendance-1");
+});
+
+test("saves metadata without sending or rebuilding time fields", async () => {
+  let rpcName = "";
+  let rpcPayload = null;
+  const result = await saveAttendanceServiceMetadataEdit({
+    client: {
+      async rpc(name, payload) {
+        rpcName = name;
+        rpcPayload = payload;
+        return { data: "attendance-1", error: null };
+      },
+    },
+    attendanceRecordId: "attendance-1",
+    expectedUpdatedAt: "2026-08-13T00:00:00.000Z",
+    allocations: [
+      {
+        original_id: "service-1",
+        service_category_id: "category-1",
+        lesson_topic_id: "topic-1",
+        staff_member_id: "staff-1",
+        start_at: "2026-08-28T14:19",
+        minutes: "149",
+        notes: "  Reviewed lesson  ",
+      },
+    ],
+    reason: "  Added lesson details  ",
+  });
+
+  assert.equal(rpcName, "update_attendance_service_metadata_atomic");
+  assert.equal(rpcPayload.p_reason, "Added lesson details");
+  assert.deepEqual(rpcPayload.p_allocations, [
+    {
+      id: "service-1",
+      service_category_id: "category-1",
+      lesson_topic_id: "topic-1",
+      staff_member_id: "staff-1",
+      notes: "Reviewed lesson",
+    },
+  ]);
+  assert.equal("start_at" in rpcPayload.p_allocations[0], false);
+  assert.equal("end_at" in rpcPayload.p_allocations[0], false);
+  assert.equal("hours" in rpcPayload.p_allocations[0], false);
+  assert.equal(result.success, true);
 });

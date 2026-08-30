@@ -7,9 +7,13 @@ import {
   buildServiceAllocations,
   createServiceAllocationForFirstGap,
   getServiceEditorSummary,
+  isAttendanceServiceMetadataOnlyEdit,
   resolveEditedDateTime,
   saveAttendanceServiceEdit,
+  saveAttendanceServiceMetadataEdit,
+  toDatetimeLocal,
   validateAttendanceServiceEdit,
+  validateAttendanceServiceMetadataEdit,
 } from "../../lib/attendanceServiceEditor";
 import {
   getAttendanceCorrections,
@@ -50,6 +54,7 @@ const emptyServiceEditForm = {
   clock_in_at: "",
   clock_out_at: "",
   allocations: [],
+  original_allocation_count: 0,
   adjustment_reason: "",
 };
 
@@ -571,16 +576,6 @@ function AttendancePage() {
     return "default";
   }
 
-  function toDatetimeLocal(value) {
-    if (!value) return "";
-
-    const date = new Date(value);
-    const offset = date.getTimezoneOffset();
-    const localDate = new Date(date.getTime() - offset * 60 * 1000);
-
-    return localDate.toISOString().slice(0, 16);
-  }
-
   function getScheduleName(record) {
     return (
       record.scheduled_shifts?.title ||
@@ -647,13 +642,18 @@ function AttendancePage() {
   }
 
   function openServiceEditForm(record) {
+    const allocations = buildServiceAllocations(
+      record.attendance_service_hours
+    );
+
     setEditingRecord(null);
     setShowManualForm(false);
     setServiceEditingRecord(record);
     setServiceEditForm({
       clock_in_at: toDatetimeLocal(record.clock_in_at),
       clock_out_at: toDatetimeLocal(record.clock_out_at),
-      allocations: buildServiceAllocations(record.attendance_service_hours),
+      allocations,
+      original_allocation_count: allocations.length,
       adjustment_reason: "",
     });
   }
@@ -762,12 +762,25 @@ function AttendancePage() {
 
     if (!serviceEditingRecord) return;
 
-    const validation = validateAttendanceServiceEdit({
+    const metadataOnly = isAttendanceServiceMetadataOnlyEdit({
       clockInAt: serviceEditForm.clock_in_at,
       clockOutAt: serviceEditForm.clock_out_at,
+      originalClockInAt: serviceEditingRecord.clock_in_at,
+      originalClockOutAt: serviceEditingRecord.clock_out_at,
+      originalAllocationCount: serviceEditForm.original_allocation_count,
       allocations: serviceEditForm.allocations,
-      reason: serviceEditForm.adjustment_reason,
     });
+    const validation = metadataOnly
+      ? validateAttendanceServiceMetadataEdit({
+          allocations: serviceEditForm.allocations,
+          reason: serviceEditForm.adjustment_reason,
+        })
+      : validateAttendanceServiceEdit({
+          clockInAt: serviceEditForm.clock_in_at,
+          clockOutAt: serviceEditForm.clock_out_at,
+          allocations: serviceEditForm.allocations,
+          reason: serviceEditForm.adjustment_reason,
+        });
 
     if (!validation.isValid) {
       alert(validation.errors.join("\n"));
@@ -777,21 +790,26 @@ function AttendancePage() {
     setSaving(true);
 
     try {
-      const result = await saveAttendanceServiceEdit({
+      const commonSaveValues = {
         client: supabase,
         attendanceRecordId: serviceEditingRecord.id,
         expectedUpdatedAt: serviceEditingRecord.updated_at,
-        clockInAt: resolveEditedDateTime(
-          serviceEditForm.clock_in_at,
-          serviceEditingRecord.clock_in_at
-        ),
-        clockOutAt: resolveEditedDateTime(
-          serviceEditForm.clock_out_at,
-          serviceEditingRecord.clock_out_at
-        ),
         allocations: serviceEditForm.allocations,
         reason: serviceEditForm.adjustment_reason,
-      });
+      };
+      const result = metadataOnly
+        ? await saveAttendanceServiceMetadataEdit(commonSaveValues)
+        : await saveAttendanceServiceEdit({
+            ...commonSaveValues,
+            clockInAt: resolveEditedDateTime(
+              serviceEditForm.clock_in_at,
+              serviceEditingRecord.clock_in_at
+            ),
+            clockOutAt: resolveEditedDateTime(
+              serviceEditForm.clock_out_at,
+              serviceEditingRecord.clock_out_at
+            ),
+          });
 
       if (!result.success) {
         console.error(

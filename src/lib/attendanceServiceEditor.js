@@ -1,3 +1,12 @@
+import {
+  getDisplayedMinutesBetween,
+  hasSameExactTimestamp,
+  resolveEditedDateTime,
+  toDatetimeLocal,
+} from "./minutePrecisionDateTime.js";
+
+export { resolveEditedDateTime, toDatetimeLocal };
+
 export const emptyServiceAllocation = {
   service_category_id: "",
   lesson_topic_id: "",
@@ -7,62 +16,14 @@ export const emptyServiceAllocation = {
   notes: "",
 };
 
-function toDatetimeLocal(value) {
-  if (!value) return "";
-
-  const date = new Date(value);
-
-  if (Number.isNaN(date.getTime())) return "";
-
-  const offset = date.getTimezoneOffset();
-  const localDate = new Date(date.getTime() - offset * 60 * 1000);
-
-  return localDate.toISOString().slice(0, 16);
-}
-
 function isSameDisplayedMinute(firstValue, secondValue) {
   if (!firstValue || !secondValue) return false;
 
   return toDatetimeLocal(firstValue) === toDatetimeLocal(secondValue);
 }
 
-function isWithinOneMinute(firstValue, secondValue) {
-  const firstDate = new Date(firstValue || "");
-  const secondDate = new Date(secondValue || "");
-
-  if (
-    Number.isNaN(firstDate.getTime()) ||
-    Number.isNaN(secondDate.getTime())
-  ) {
-    return false;
-  }
-
-  return Math.abs(firstDate.getTime() - secondDate.getTime()) <= 60000;
-}
-
-export function resolveEditedDateTime(value, originalValue) {
-  if (originalValue && value === toDatetimeLocal(originalValue)) {
-    return originalValue;
-  }
-
-  return value ? new Date(value).toISOString() : null;
-}
-
 export function getMinutesBetween(startValue, endValue) {
-  if (!startValue || !endValue) return 0;
-
-  const startAt = new Date(startValue);
-  const endAt = new Date(endValue);
-
-  if (
-    Number.isNaN(startAt.getTime()) ||
-    Number.isNaN(endAt.getTime()) ||
-    endAt <= startAt
-  ) {
-    return 0;
-  }
-
-  return Math.floor((endAt.getTime() - startAt.getTime()) / 60000);
+  return getDisplayedMinutesBetween(startValue, endValue);
 }
 
 function getAllocationRange(allocation) {
@@ -97,8 +58,11 @@ export function buildServiceAllocations(serviceRows = []) {
     })
     .map((row) => {
       const intervalMinutes = getMinutesBetween(row.start_at, row.end_at);
+      const displayedMinutes =
+        intervalMinutes || Math.round(Number(row.hours || 0) * 60);
 
       return {
+        original_id: row.id || null,
         service_category_id:
           row.service_category_id || row.service_categories?.id || "",
         lesson_topic_id: row.lesson_topic_id || row.lesson_topics?.id || "",
@@ -106,12 +70,74 @@ export function buildServiceAllocations(serviceRows = []) {
         start_at: toDatetimeLocal(row.start_at),
         original_start_at: row.start_at || null,
         original_end_at: row.end_at || null,
-        minutes: String(
-          intervalMinutes || Math.round(Number(row.hours || 0) * 60)
-        ),
+        original_minutes: String(displayedMinutes),
+        minutes: String(displayedMinutes),
         notes: row.notes || "",
       };
     });
+}
+
+export function isAttendanceServiceMetadataOnlyEdit({
+  clockInAt,
+  clockOutAt,
+  originalClockInAt,
+  originalClockOutAt,
+  originalAllocationCount,
+  allocations,
+}) {
+  const resolvedClockInAt = resolveEditedDateTime(
+    clockInAt,
+    originalClockInAt
+  );
+  const resolvedClockOutAt = resolveEditedDateTime(
+    clockOutAt,
+    originalClockOutAt
+  );
+
+  if (
+    !hasSameExactTimestamp(resolvedClockInAt, originalClockInAt) ||
+    !hasSameExactTimestamp(resolvedClockOutAt, originalClockOutAt) ||
+    (allocations || []).length !== originalAllocationCount
+  ) {
+    return false;
+  }
+
+  return (allocations || []).every((allocation) => {
+    const originalMinutes = Number(allocation.original_minutes);
+
+    return (
+      Boolean(allocation.original_id) &&
+      allocation.start_at === toDatetimeLocal(allocation.original_start_at) &&
+      Number.isFinite(originalMinutes) &&
+      Number(allocation.minutes) === originalMinutes
+    );
+  });
+}
+
+export function validateAttendanceServiceMetadataEdit({
+  allocations,
+  reason,
+}) {
+  const errors = [];
+
+  (allocations || []).forEach((allocation, index) => {
+    if (!allocation.original_id) {
+      errors.push(`Service ${index + 1} is missing its original record.`);
+    }
+
+    if (!allocation.service_category_id) {
+      errors.push(`Service ${index + 1} requires a category.`);
+    }
+  });
+
+  if (!reason?.trim()) {
+    errors.push("A review or correction reason is required.");
+  }
+
+  return {
+    errors: [...new Set(errors)],
+    isValid: errors.length === 0,
+  };
 }
 
 export function getServiceEditorSummary({
@@ -290,10 +316,14 @@ export function buildServiceEditorRpcAllocations(
       const displayedOriginalStart = toDatetimeLocal(
         allocation.original_start_at
       );
-      const originalMinutes = getMinutesBetween(
-        allocation.original_start_at,
-        allocation.original_end_at
-      );
+      const originalMinutes = Number.isFinite(
+        Number(allocation.original_minutes)
+      )
+        ? Number(allocation.original_minutes)
+        : getMinutesBetween(
+            allocation.original_start_at,
+            allocation.original_end_at
+          );
       const preserveOriginalStart =
         allocation.original_start_at &&
         allocation.start_at === displayedOriginalStart;
@@ -321,11 +351,8 @@ export function buildServiceEditorRpcAllocations(
       // the RPC never receives a service just outside the attendance window.
       if (
         hasExactClockIn &&
-        ((!preserveOriginalStart &&
-          isSameDisplayedMinute(normalizedStartAt, exactClockIn)) ||
-          (preserveOriginalStart &&
-            normalizedStartAt < exactClockIn &&
-            isWithinOneMinute(normalizedStartAt, exactClockIn)))
+        !preserveOriginalStart &&
+        isSameDisplayedMinute(normalizedStartAt, exactClockIn)
       ) {
         normalizedStartAt = exactClockIn;
       } else if (
@@ -344,11 +371,8 @@ export function buildServiceEditorRpcAllocations(
 
       if (
         hasExactClockOut &&
-        ((!preserveOriginalEnd &&
-          isSameDisplayedMinute(normalizedEndAt, exactClockOut)) ||
-          (preserveOriginalEnd &&
-            normalizedEndAt > exactClockOut &&
-            isWithinOneMinute(normalizedEndAt, exactClockOut)))
+        !preserveOriginalEnd &&
+        isSameDisplayedMinute(normalizedEndAt, exactClockOut)
       ) {
         normalizedEndAt = exactClockOut;
       }
@@ -378,6 +402,36 @@ export function buildServiceEditorRpcAllocations(
   }
 
   return normalizedAllocations;
+}
+
+export async function saveAttendanceServiceMetadataEdit({
+  client,
+  attendanceRecordId,
+  expectedUpdatedAt,
+  allocations,
+  reason,
+}) {
+  const { data, error } = await client.rpc(
+    "update_attendance_service_metadata_atomic",
+    {
+      p_attendance_record_id: attendanceRecordId,
+      p_expected_updated_at: expectedUpdatedAt,
+      p_allocations: allocations.map((allocation) => ({
+        id: allocation.original_id,
+        service_category_id: allocation.service_category_id,
+        lesson_topic_id: allocation.lesson_topic_id || null,
+        staff_member_id: allocation.staff_member_id || null,
+        notes: allocation.notes?.trim() || null,
+      })),
+      p_reason: reason.trim(),
+    }
+  );
+
+  return {
+    success: !error && data === attendanceRecordId,
+    error,
+    attendanceRecordId: data || null,
+  };
 }
 
 export async function saveAttendanceServiceEdit({
