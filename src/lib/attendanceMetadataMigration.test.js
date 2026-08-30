@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 
 const migration = readFileSync(
   new URL(
-    "../../supabase/migrations/20260829170000_add_metadata_only_attendance_service_review.sql",
+    "../../supabase/migrations/20260830181148_add_metadata_only_attendance_service_review.sql",
     import.meta.url
   ),
   "utf8"
