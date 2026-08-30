@@ -20,6 +20,16 @@ import {
   getAttendanceLabels,
   getCorrectionChanges,
 } from "../../lib/attendanceLabels";
+import {
+  ATTENDANCE_PAGE_SIZE,
+  getAttendancePagination,
+} from "../../lib/attendancePagination";
+import {
+  attendanceFiltersHaveNoMatches,
+  fetchAttendanceRecordsPage,
+  getMatchingAttendanceParticipantIds,
+} from "../../lib/attendanceRecords";
+import { fetchCompleteReadOnlyTable } from "../../lib/supabaseReadPagination";
 import Card from "../../components/ui/Card";
 import Button from "../../components/ui/Button";
 import Input from "../../components/ui/Input";
@@ -60,8 +70,10 @@ const emptyServiceEditForm = {
 
 function AttendancePage() {
   const [records, setRecords] = useState([]);
+  const [attendanceTotal, setAttendanceTotal] = useState(0);
   const [timeCorrections, setTimeCorrections] = useState([]);
   const [participants, setParticipants] = useState([]);
+  const [participantSearchRows, setParticipantSearchRows] = useState([]);
   const [scheduleAssignments, setScheduleAssignments] = useState([]);
   const [serviceCategories, setServiceCategories] = useState([]);
   const [lessonTopics, setLessonTopics] = useState([]);
@@ -71,6 +83,9 @@ function AttendancePage() {
   const [participantFilter, setParticipantFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [dateFilter, setDateFilter] = useState("");
+  const [attendancePage, setAttendancePage] = useState(1);
+  const [referencesLoaded, setReferencesLoaded] = useState(false);
+  const [attendanceRefreshVersion, setAttendanceRefreshVersion] = useState(0);
   const [loading, setLoading] = useState(true);
 
   const [editingRecord, setEditingRecord] = useState(null);
@@ -84,164 +99,129 @@ function AttendancePage() {
   const editFormRef = useRef(null);
   const serviceEditFormRef = useRef(null);
   const manualFormRef = useRef(null);
+  const attendanceRecordsRef = useRef(null);
+  const attendanceRequestIdRef = useRef(0);
 
   async function initAttendancePage() {
     setLoading(true);
     await autoMarkAbsencesForEndedShifts();
-    await loadData();
-    setLoading(false);
+    await loadReferenceData();
+    setReferencesLoaded(true);
   }
 
-  async function loadData() {
+  async function loadReferenceData() {
     const [
-      recordsResult,
       correctionsResult,
-      participantsResult,
+      participantRowsResult,
       schedulesResult,
       categoriesResult,
       topicsResult,
       staffResult,
     ] = await Promise.all([
-      supabase
-        .from("attendance_records")
-        .select(
-          `
-          id,
-          participant_id,
-          scheduled_shift_id,
-          clock_session_id,
-          attendance_date,
-          clock_in_at,
-          clock_out_at,
-          happy_score_in,
-          happy_score_out,
-          status,
-          clock_status,
-          manually_adjusted,
-          entry_source,
-          reviewed_at,
-          reviewed_by,
-          manual_schedule_name,
-          adjustment_reason,
-          created_at,
-          updated_at,
-          participants (
-            participant_code,
-            first_name,
-            last_name,
-            programs (
-              name
-            )
-          ),
-          scheduled_shifts (
-            title,
-            shift_date,
-            start_time,
-            end_time
-          ),
-          attendance_service_hours (
-            id,
-            scheduled_service_block_id,
-            unassigned_service_hour_id,
-            service_category_id,
-            lesson_topic_id,
-            staff_member_id,
-            service_date,
-            start_at,
-            end_at,
-            hours,
-            notes,
-            approval_source,
-            service_categories (
+      fetchCompleteReadOnlyTable({
+        client: supabase,
+        table: "attendance_time_corrections",
+        columns: `
               id,
-              name
-            ),
-            lesson_topics (
+              attendance_record_id,
+              clock_session_id,
+              participant_id,
+              attendance_date,
+              previous_clock_in_at,
+              new_clock_in_at,
+              previous_clock_out_at,
+              new_clock_out_at,
+              reason,
+              corrected_by,
+              is_legacy,
+              created_at,
+              corrected_by_profile:profiles!attendance_time_corrections_corrected_by_fkey (
+                full_name
+              )
+        `,
+        orderBy: [
+          { column: "created_at", ascending: false },
+          { column: "id", ascending: false },
+        ],
+      }),
+
+      fetchCompleteReadOnlyTable({
+        client: supabase,
+        table: "participants",
+        columns: `
               id,
-              name
-            ),
-            staff_members (
+              participant_code,
+              first_name,
+              last_name,
+              status,
+              programs (name)
+        `,
+        orderBy: [
+          { column: "participant_code", ascending: true },
+          { column: "id", ascending: true },
+        ],
+      }),
+
+      fetchCompleteReadOnlyTable({
+        client: supabase,
+        table: "scheduled_shift_participants",
+        columns: `
               id,
-              full_name
-            )
-          )
-        `
-        )
-        .order("created_at", { ascending: false }),
+              participant_id,
+              scheduled_shift_id,
+              status,
+              scheduled_shifts!inner (
+                id,
+                title,
+                shift_date,
+                start_time,
+                end_time,
+                is_cancelled
+              )
+        `,
+        filters: [
+          {
+            method: "eq",
+            column: "scheduled_shifts.is_cancelled",
+            value: false,
+          },
+        ],
+        orderBy: [
+          { column: "scheduled_shift_id", ascending: false },
+          { column: "id", ascending: false },
+        ],
+      }),
 
-      supabase
-        .from("attendance_time_corrections")
-        .select(
-          `
-          id,
-          attendance_record_id,
-          clock_session_id,
-          participant_id,
-          attendance_date,
-          previous_clock_in_at,
-          new_clock_in_at,
-          previous_clock_out_at,
-          new_clock_out_at,
-          reason,
-          corrected_by,
-          is_legacy,
-          created_at,
-          corrected_by_profile:profiles!attendance_time_corrections_corrected_by_fkey (
-            full_name
-          )
-        `
-        )
-        .order("created_at", { ascending: false }),
+      fetchCompleteReadOnlyTable({
+        client: supabase,
+        table: "service_categories",
+        columns: "id, name, is_active",
+        orderBy: [
+          { column: "name", ascending: true },
+          { column: "id", ascending: true },
+        ],
+      }),
 
-      supabase
-        .from("participants")
-        .select("id, participant_code, first_name, last_name")
-        .eq("status", "active")
-        .order("participant_code", { ascending: true }),
+      fetchCompleteReadOnlyTable({
+        client: supabase,
+        table: "lesson_topics",
+        columns: "id, name, is_active",
+        orderBy: [
+          { column: "name", ascending: true },
+          { column: "id", ascending: true },
+        ],
+      }),
 
-      supabase
-        .from("scheduled_shift_participants")
-        .select(
-          `
-          id,
-          participant_id,
-          scheduled_shift_id,
-          status,
-          scheduled_shifts!inner (
-            id,
-            title,
-            shift_date,
-            start_time,
-            end_time,
-            is_cancelled
-          )
-        `
-        )
-        .eq("scheduled_shifts.is_cancelled", false)
-        .order("scheduled_shift_id", { ascending: false }),
-
-      supabase
-        .from("service_categories")
-        .select("id, name, is_active")
-        .order("name", { ascending: true }),
-
-      supabase
-        .from("lesson_topics")
-        .select("id, name, is_active")
-        .order("name", { ascending: true }),
-
-      supabase
-        .from("staff_members")
-        .select("id, full_name, is_active")
-        .order("full_name", { ascending: true }),
+      fetchCompleteReadOnlyTable({
+        client: supabase,
+        table: "staff_members",
+        columns: "id, full_name, is_active",
+        orderBy: [
+          { column: "full_name", ascending: true },
+          { column: "id", ascending: true },
+        ],
+      }),
     ]);
-
-    if (recordsResult.error) {
-      console.error("Error loading attendance:", recordsResult.error);
-      alert(recordsResult.error.message);
-    } else {
-      setRecords(recordsResult.data || []);
-    }
 
     if (correctionsResult.error) {
       console.error(
@@ -253,11 +233,15 @@ function AttendancePage() {
       setTimeCorrections(correctionsResult.data || []);
     }
 
-    if (participantsResult.error) {
-      console.error("Error loading participants:", participantsResult.error);
-      alert(participantsResult.error.message);
+    if (participantRowsResult.error) {
+      console.error("Error loading participants:", participantRowsResult.error);
+      alert(participantRowsResult.error.message);
     } else {
-      setParticipants(participantsResult.data || []);
+      const participantRows = participantRowsResult.data || [];
+      setParticipantSearchRows(participantRows);
+      setParticipants(
+        participantRows.filter((participant) => participant.status === "active")
+      );
     }
 
     if (schedulesResult.error) {
@@ -289,8 +273,8 @@ function AttendancePage() {
   async function refreshAttendance() {
     setLoading(true);
     await autoMarkAbsencesForEndedShifts();
-    await loadData();
-    setLoading(false);
+    await loadReferenceData();
+    setAttendanceRefreshVersion((version) => version + 1);
   }
 
   useEffect(() => {
@@ -322,37 +306,104 @@ function AttendancePage() {
     }
   }, [editingRecord, serviceEditingRecord, showManualForm]);
 
-  const filteredRecords = useMemo(() => {
-    const searchValue = search.trim().toLowerCase();
+  const matchingParticipantIds = useMemo(() => {
+    return getMatchingAttendanceParticipantIds(participantSearchRows, search);
+  }, [participantSearchRows, search]);
 
-    return records.filter((record) => {
-      const participant = record.participants;
+  const attendancePagination = useMemo(
+    () =>
+      getAttendancePagination(
+        attendanceTotal,
+        attendancePage,
+        ATTENDANCE_PAGE_SIZE
+      ),
+    [attendancePage, attendanceTotal]
+  );
 
-      const fullName = `${participant?.first_name || ""} ${
-        participant?.last_name || ""
-      }`.toLowerCase();
+  useEffect(() => {
+    if (!referencesLoaded) return undefined;
 
-      const matchesSearch =
-        !searchValue ||
-        participant?.participant_code?.toLowerCase().includes(searchValue) ||
-        fullName.includes(searchValue) ||
-        participant?.programs?.name?.toLowerCase().includes(searchValue);
+    const requestId = attendanceRequestIdRef.current + 1;
+    attendanceRequestIdRef.current = requestId;
+    const delay = search.trim() ? 250 : 0;
+    const loadTimer = window.setTimeout(async () => {
+      setLoading(true);
 
-      const matchesParticipant =
-        !participantFilter || record.participant_id === participantFilter;
+      if (
+        attendanceFiltersHaveNoMatches({
+          matchingParticipantIds,
+          participantFilter,
+        })
+      ) {
+        if (attendanceRequestIdRef.current === requestId) {
+          setRecords([]);
+          setAttendanceTotal(0);
+          setLoading(false);
+        }
+        return;
+      }
 
-      const matchesStatus = !statusFilter || record.status === statusFilter;
+      const queryFrom = (attendancePage - 1) * ATTENDANCE_PAGE_SIZE;
+      const queryTo = queryFrom + ATTENDANCE_PAGE_SIZE - 1;
+      const result = await fetchAttendanceRecordsPage({
+        client: supabase,
+        from: queryFrom,
+        to: queryTo,
+        participantFilter,
+        matchingParticipantIds,
+        statusFilter,
+        dateFilter,
+      });
 
-      const matchesDate = !dateFilter || record.attendance_date === dateFilter;
+      if (attendanceRequestIdRef.current !== requestId) return;
 
-      return (
-        matchesSearch &&
-        matchesParticipant &&
-        matchesStatus &&
-        matchesDate
+      if (result.error) {
+        console.error("Error loading attendance:", result.error);
+        alert(result.error.message);
+        setRecords([]);
+        setAttendanceTotal(0);
+        setLoading(false);
+        return;
+      }
+
+      const total = Number.isInteger(result.count)
+        ? result.count
+        : (result.data || []).length;
+      const resolvedPagination = getAttendancePagination(
+        total,
+        attendancePage,
+        ATTENDANCE_PAGE_SIZE
       );
-    });
-  }, [records, search, participantFilter, statusFilter, dateFilter]);
+
+      setAttendanceTotal(total);
+
+      if (resolvedPagination.currentPage !== attendancePage) {
+        setAttendancePage(resolvedPagination.currentPage);
+        setLoading(false);
+        return;
+      }
+
+      setRecords(result.data || []);
+      setLoading(false);
+    }, delay);
+
+    return () => {
+      window.clearTimeout(loadTimer);
+
+      if (attendanceRequestIdRef.current === requestId) {
+        attendanceRequestIdRef.current += 1;
+      }
+    };
+  }, [
+    attendancePage,
+    attendanceRefreshVersion,
+    dateFilter,
+    matchingParticipantIds,
+    participantFilter,
+    referencesLoaded,
+    search,
+    statusFilter,
+  ]);
 
   const serviceEditSummary = useMemo(() => {
     return getServiceEditorSummary({
@@ -1192,10 +1243,33 @@ function AttendancePage() {
   }
 
   function clearFilters() {
+    setAttendancePage(1);
     setSearch("");
     setParticipantFilter("");
     setStatusFilter("");
     setDateFilter("");
+  }
+
+  function updateAttendanceFilter(setter, value) {
+    setAttendancePage(1);
+    setter(value);
+  }
+
+  function goToAttendancePage(page) {
+    const nextPage = Math.min(
+      attendancePagination.totalPages,
+      Math.max(1, page)
+    );
+
+    if (nextPage === attendancePagination.currentPage) return;
+
+    setAttendancePage(nextPage);
+    window.requestAnimationFrame(() => {
+      attendanceRecordsRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    });
   }
 
   return (
@@ -1225,7 +1299,9 @@ function AttendancePage() {
             <Search size={18} />
             <input
               value={search}
-              onChange={(event) => setSearch(event.target.value)}
+              onChange={(event) =>
+                updateAttendanceFilter(setSearch, event.target.value)
+              }
               placeholder="Search by Client ID, name, or program..."
             />
           </div>
@@ -1235,14 +1311,18 @@ function AttendancePage() {
             label="Date"
             type="date"
             value={dateFilter}
-            onChange={(event) => setDateFilter(event.target.value)}
+            onChange={(event) =>
+              updateAttendanceFilter(setDateFilter, event.target.value)
+            }
           />
 
           <Select
             id="participant-filter"
             label="Participant"
             value={participantFilter}
-            onChange={(event) => setParticipantFilter(event.target.value)}
+            onChange={(event) =>
+              updateAttendanceFilter(setParticipantFilter, event.target.value)
+            }
           >
             <option value="">All participants</option>
             {participants.map((participant) => (
@@ -1257,7 +1337,9 @@ function AttendancePage() {
             id="status-filter"
             label="Status"
             value={statusFilter}
-            onChange={(event) => setStatusFilter(event.target.value)}
+            onChange={(event) =>
+              updateAttendanceFilter(setStatusFilter, event.target.value)
+            }
           >
             <option value="">All statuses</option>
             {statusOptions.map((status) => (
@@ -1845,13 +1927,18 @@ function AttendancePage() {
       )}
 
       <Card>
-        <div className="card-header">
+        <div
+          className="card-header"
+          ref={attendanceRecordsRef}
+        >
           <div>
             <h3>Attendance Records</h3>
-            <p className="muted">
+            <p className="muted" aria-live="polite">
               {loading
                 ? "Loading attendance..."
-                : `${filteredRecords.length} record(s) found.`}
+                : attendanceTotal === 0
+                ? "0 records found."
+                : `Showing ${attendancePagination.firstResult}-${attendancePagination.lastResult} of ${attendanceTotal} records.`}
             </p>
           </div>
         </div>
@@ -1876,7 +1963,7 @@ function AttendancePage() {
             </thead>
 
             <tbody>
-              {!loading && filteredRecords.length === 0 && (
+              {!loading && records.length === 0 && (
                 <tr>
                   <td colSpan="12" className="empty-cell">
                     No attendance records found.
@@ -1884,7 +1971,7 @@ function AttendancePage() {
                 </tr>
               )}
 
-              {filteredRecords.map((record) => (
+              {records.map((record) => (
                 <tr key={record.id}>
                   <td>{formatDate(record.attendance_date)}</td>
 
@@ -1971,13 +2058,13 @@ function AttendancePage() {
         </div>
 
         <div className="attendance-mobile-list">
-          {!loading && filteredRecords.length === 0 && (
+          {!loading && records.length === 0 && (
             <div className="empty-state">
               <p>No attendance records found.</p>
             </div>
           )}
 
-          {filteredRecords.map((record) => (
+          {records.map((record) => (
             <details className="attendance-mobile-card" key={record.id}>
               <summary>
                 <div className="attendance-mobile-card__top">
@@ -2078,6 +2165,47 @@ function AttendancePage() {
             </details>
           ))}
         </div>
+
+        {!loading && attendancePagination.totalPages > 1 && (
+          <nav className="reports-pagination" aria-label="Attendance pages">
+            <p className="muted">
+              Showing {attendancePagination.firstResult}-
+              {attendancePagination.lastResult} of {attendanceTotal}
+            </p>
+
+            <div className="pagination-actions">
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() =>
+                  goToAttendancePage(attendancePagination.currentPage - 1)
+                }
+                disabled={attendancePagination.currentPage === 1}
+              >
+                Previous
+              </Button>
+
+              <span>
+                Page {attendancePagination.currentPage} of{" "}
+                {attendancePagination.totalPages}
+              </span>
+
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() =>
+                  goToAttendancePage(attendancePagination.currentPage + 1)
+                }
+                disabled={
+                  attendancePagination.currentPage ===
+                  attendancePagination.totalPages
+                }
+              >
+                Next
+              </Button>
+            </div>
+          </nav>
+        )}
       </Card>
     </div>
   );

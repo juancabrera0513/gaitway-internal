@@ -8,6 +8,7 @@ import {
   getAttendanceLabelSummary,
 } from "../../lib/attendanceLabels";
 import { fetchApprovedGrantServiceHours } from "../../lib/grantReport";
+import { fetchCompleteReadOnlyTable } from "../../lib/supabaseReadPagination";
 import Card from "../../components/ui/Card";
 import Button from "../../components/ui/Button";
 import Input from "../../components/ui/Input";
@@ -102,10 +103,10 @@ function ReportsPage() {
       categoriesResult,
       participantsResult,
     ] = await Promise.all([
-      supabase
-        .from("attendance_records")
-        .select(
-          `
+      fetchCompleteReadOnlyTable({
+        client: supabase,
+        table: "attendance_records",
+        columns: `
           id,
           participant_id,
           scheduled_shift_id,
@@ -163,33 +164,55 @@ function ReportsPage() {
               full_name
             )
           )
-        `
-        )
-        .order("attendance_date", { ascending: false }),
+        `,
+        orderBy: [
+          { column: "attendance_date", ascending: false },
+          { column: "id", ascending: false },
+        ],
+      }),
 
-      supabase
-        .from("attendance_time_corrections")
-        .select(
-          "id, attendance_record_id, clock_session_id, is_legacy, created_at"
-        )
-        .order("created_at", { ascending: false }),
+      fetchCompleteReadOnlyTable({
+        client: supabase,
+        table: "attendance_time_corrections",
+        columns:
+          "id, attendance_record_id, clock_session_id, is_legacy, created_at",
+        orderBy: [
+          { column: "created_at", ascending: false },
+          { column: "id", ascending: false },
+        ],
+      }),
 
-      supabase
-        .from("programs")
-        .select("id, name")
-        .eq("is_active", true)
-        .order("name", { ascending: true }),
+      fetchCompleteReadOnlyTable({
+        client: supabase,
+        table: "programs",
+        columns: "id, name",
+        filters: [{ method: "eq", column: "is_active", value: true }],
+        orderBy: [
+          { column: "name", ascending: true },
+          { column: "id", ascending: true },
+        ],
+      }),
 
-      supabase
-        .from("service_categories")
-        .select("id, name")
-        .eq("is_active", true)
-        .order("name", { ascending: true }),
+      fetchCompleteReadOnlyTable({
+        client: supabase,
+        table: "service_categories",
+        columns: "id, name",
+        filters: [{ method: "eq", column: "is_active", value: true }],
+        orderBy: [
+          { column: "name", ascending: true },
+          { column: "id", ascending: true },
+        ],
+      }),
 
-      supabase
-        .from("participants")
-        .select("id, participant_code, first_name, last_name")
-        .order("participant_code", { ascending: true }),
+      fetchCompleteReadOnlyTable({
+        client: supabase,
+        table: "participants",
+        columns: "id, participant_code, first_name, last_name",
+        orderBy: [
+          { column: "participant_code", ascending: true },
+          { column: "id", ascending: true },
+        ],
+      }),
     ]);
 
     if (attendanceResult.error) {
