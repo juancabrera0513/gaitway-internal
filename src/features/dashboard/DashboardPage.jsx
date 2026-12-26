@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { supabase } from "../../lib/supabaseClient";
 import { autoMarkAbsencesForEndedShifts } from "../../lib/attendanceAutomation";
+import { useSessionAlerts } from "../../lib/useSessionAlerts";
 import Card from "../../components/ui/Card";
 import Button from "../../components/ui/Button";
 import Badge from "../../components/ui/Badge";
@@ -28,6 +29,7 @@ function DashboardPage() {
 
   const [todaySchedules, setTodaySchedules] = useState([]);
   const [openSessions, setOpenSessions] = useState([]);
+  const { alerts, failed } = useSessionAlerts(openSessions);
   const [openSessionsPage, setOpenSessionsPage] = useState(0);
   const [loading, setLoading] = useState(true);
 
@@ -103,6 +105,7 @@ function DashboardPage() {
           participant_id,
           session_date,
           clock_in_at,
+          clock_out_at,
           happy_score_in,
           status,
           participants (
@@ -252,7 +255,7 @@ function DashboardPage() {
     if (!session.clock_in_at) return "-";
 
     const start = new Date(session.clock_in_at);
-    const end = new Date();
+    const end = session.clock_out_at ? new Date(session.clock_out_at) : new Date();
 
     const diffMs = end.getTime() - start.getTime();
 
@@ -364,6 +367,10 @@ function DashboardPage() {
             </Link>
           </div>
 
+          {failed && <p role="alert">Overdue alerts unavailable. Refresh to retry.</p>}
+          {Object.keys(alerts).length > 0 && (
+            <p role="status">Check overdue or overnight sessions ({Object.keys(alerts).length})</p>
+          )}
           {openSessions.length === 0 ? (
             <p className="muted">No participants are currently checked in.</p>
           ) : (
@@ -383,13 +390,13 @@ function DashboardPage() {
                     </span>
 
                     <span>
-                      Open for {calculateOpenHours(session)} hrs ·{" "}
+                      {session.clock_out_at ? "Duration" : "Open for"} {calculateOpenHours(session)} hrs ·{" "}
                       {session.participants?.programs?.name || "No program"}
                     </span>
                   </div>
 
-                  <Badge variant={getStatusVariant(session.status)}>
-                    {formatStatusLabel(session.status)}
+                  <Badge variant={alerts[session.id] ? "danger" : getStatusVariant(session.status)}>
+                    {alerts[session.id] || formatStatusLabel(session.status)}
                   </Badge>
                 </div>
               ))}

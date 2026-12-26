@@ -1,6 +1,8 @@
 import { supabase } from "./supabaseClient";
 import { recalculateAttendanceServiceHours } from "./serviceHours";
 
+import { automaticLimit, loadAutomationSettings, reviewReason, scheduleRange } from "./afterSchedule.js";
+
 const LATE_GRACE_PERIOD_MINUTES = 15;
 
 function toLocalDateString(date = new Date()) {
@@ -18,29 +20,6 @@ function addDaysToDateString(dateString, days) {
   date.setDate(date.getDate() + days);
 
   return toLocalDateString(date);
-}
-
-function buildDateTime(dateString, timeString) {
-  if (!dateString || !timeString) return null;
-
-  const [year, month, day] = dateString.split("-").map(Number);
-  const [hour, minute] = timeString.split(":").map(Number);
-
-  return new Date(year, month - 1, day, hour, minute, 0, 0);
-}
-
-function buildDateTimeRange(dateString, startTimeString, endTimeString) {
-  const startAt = buildDateTime(dateString, startTimeString);
-  let endAt = buildDateTime(dateString, endTimeString);
-
-  if (startAt && endAt && endAt <= startAt) {
-    endAt = new Date(endAt.getTime() + 24 * 60 * 60 * 1000);
-  }
-
-  return {
-    startAt,
-    endAt,
-  };
 }
 
 function calculateMinutesDifference(laterDate, earlierDate) {
@@ -192,11 +171,7 @@ async function loadCoveredSchedulesForSession(session) {
     .map((row) => {
       const shift = row.scheduled_shifts;
 
-      const range = buildDateTimeRange(
-        shift.shift_date,
-        shift.start_time,
-        shift.end_time
-      );
+      const range = scheduleRange(shift);
 
       if (!range.startAt || !range.endAt) return null;
 
@@ -466,6 +441,7 @@ async function createOrUpdateAttendanceForSchedule({
   const payload = {
     participant_id: session.participant_id,
     scheduled_shift_id: schedule.scheduled_shift_id,
+    after_shift_minutes: automaticLimit(session, coveredSchedules, currentIndex),
     clock_session_id: session.id,
     attendance_date: schedule.scheduled_shifts.shift_date,
     clock_in_at: clockRange.clockInAt.toISOString(),
@@ -494,7 +470,7 @@ async function createOrUpdateAttendanceForSchedule({
 
   const { data: existingRecord, error: existingError } = await supabase
     .from("attendance_records")
-    .select("id")
+    .select("id, updated_at, service_hours_overridden, manually_adjusted, clock_session_id, clock_in_at")
     .eq("participant_id", session.participant_id)
     .eq("scheduled_shift_id", schedule.scheduled_shift_id)
     .maybeSingle();
@@ -507,13 +483,22 @@ async function createOrUpdateAttendanceForSchedule({
     };
   }
 
+  if (existingRecord?.service_hours_overridden || existingRecord?.manually_adjusted ||
+      (existingRecord?.clock_in_at && existingRecord.clock_session_id !== session.id)) {
+    return { success: false, attendanceRecordId: null,
+      error: new Error("This schedule already has attendance. Review it before applying another session.") };
+  }
+
   let attendanceRecordId = existingRecord?.id || null;
 
   if (attendanceRecordId) {
     const { error: updateError } = await supabase
       .from("attendance_records")
       .update(payload)
-      .eq("id", attendanceRecordId);
+      .eq("id", attendanceRecordId)
+      .eq("service_hours_overridden", false)
+      .eq("updated_at", existingRecord.updated_at)
+      .select("id").single();
 
     if (updateError) {
       return {
@@ -563,6 +548,12 @@ async function createOrUpdateAttendanceForSchedule({
       attendanceRecordId,
       error: recalculationResult.error,
     };
+  }
+
+  // The transactional calculation already approved the generated rows.
+  // Do not stamp staff-assigned rows with the automatic approval source.
+  if (payload.after_shift_minutes || recalculationResult.preservedManualAllocation) {
+    return { success: true, attendanceRecordId, error: null };
   }
 
   const approvalResult = await approveServiceRowsForAttendance({
@@ -801,6 +792,12 @@ export async function resolveReviewedClockSession({
       error: sessionError,
       code: "session_load_failed",
     };
+  }
+
+  if (currentSession.status !== "needs_review") {
+    return { success: false, session: currentSession, attendanceCount: 0,
+      error: new Error("This session is no longer awaiting review. Refresh the list."),
+      code: "already_reviewed" };
   }
 
   if (!currentSession.clock_out_at) {
@@ -1215,53 +1212,39 @@ export async function closeClockSession({
 
   const coveredSchedules = schedulesResult.schedules;
 
-  if (hasScheduleOverlapConflict(coveredSchedules)) {
-    const { data: updatedSession, error: updateError } = await supabase
-      .from("participant_clock_sessions")
-      .update({
-        clock_out_at: clockOutAt.toISOString(),
-        happy_score_out: Number(happyScoreOut),
-        status: "needs_review",
-        close_reason: "schedule_conflict",
-        notes: notes.trim() || null,
-        closed_by: user?.id || null,
-      })
-      .eq("id", sessionId)
-      .select("*")
-      .single();
+  const { data: settings, error: settingsError } = await loadAutomationSettings(supabase);
+  if (settingsError) console.error("Could not load attendance rules", settingsError);
+  const reason = reviewReason(clockInAt, clockOutAt, coveredSchedules, settings);
+  const conflict = hasScheduleOverlapConflict(coveredSchedules);
+  const needsReview = Boolean(reason || conflict);
 
-    return {
-      success: !updateError,
-      session: updatedSession || currentSession,
-      attendanceCount: 0,
-      needsReview: true,
-      error: updateError,
-      code: "schedule_conflict",
-    };
-  }
-
+  // Claim the open session once. No attendance or service hours are written
+  // for a flagged clock out until staff resolve it.
   const { data: updatedSession, error: updateError } = await supabase
     .from("participant_clock_sessions")
     .update({
       clock_out_at: clockOutAt.toISOString(),
       happy_score_out: Number(happyScoreOut),
-      status: "closed",
-      close_reason: closeReason,
+      status: needsReview ? "needs_review" : "closed",
+      close_reason: conflict ? "schedule_conflict" : closeReason,
+      automation_review: reason,
+      after_shift_minutes: settings?.auto_assign ? settings.review_minutes : null,
       notes: notes.trim() || null,
       closed_by: user?.id || null,
     })
     .eq("id", sessionId)
+    .eq("status", "open")
     .select("*")
     .single();
 
-  if (updateError) {
+  if (updateError || needsReview) {
     return {
-      success: false,
-      session: currentSession,
+      success: !updateError,
+      session: updatedSession || currentSession,
       attendanceCount: 0,
-      needsReview: false,
+      needsReview: !updateError && needsReview,
       error: updateError,
-      code: "session_update_failed",
+      code: updateError ? "session_update_failed" : reason || "schedule_conflict",
     };
   }
 

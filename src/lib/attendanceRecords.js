@@ -35,6 +35,7 @@ const ATTENDANCE_RECORD_SELECT = `
   attendance_service_hours (
     id,
     scheduled_service_block_id,
+    auto_after_shift,
     unassigned_service_hour_id,
     service_category_id,
     lesson_topic_id,

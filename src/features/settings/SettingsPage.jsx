@@ -6,6 +6,7 @@ import Button from "../../components/ui/Button";
 import Input from "../../components/ui/Input";
 import Badge from "../../components/ui/Badge";
 import { useAuth } from "../../context/useAuth";
+import AttendanceAutomationPanel from "./AttendanceAutomationPanel";
 import UserAccessPanel from "./UserAccessPanel";
 
 const baseSettingTabs = [
@@ -50,7 +51,7 @@ const emptyStaffForm = {
 };
 
 function SettingsPage() {
-  const { canManageUserAccess } = useAuth();
+  const { canManageUserAccess, isAdmin } = useAuth();
   const [activeTab, setActiveTab] = useState("programs");
 
   const [programs, setPrograms] = useState([]);
@@ -70,9 +71,9 @@ function SettingsPage() {
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const settingTabs = canManageUserAccess
-    ? [...baseSettingTabs, { id: "user-access", label: "User Access" }]
-    : baseSettingTabs;
+  const settingTabs = [...baseSettingTabs];
+  if (isAdmin) settingTabs.push({ id: "automation", label: "Attendance Automation" });
+  if (canManageUserAccess) settingTabs.push({ id: "user-access", label: "User Access" });
 
   useEffect(() => {
     document.title = "Settings | GaitWay Internal";
@@ -713,6 +714,7 @@ function SettingsPage() {
         </div>
       </Card>
 
+      {activeTab === "automation" && isAdmin && <AttendanceAutomationPanel key={String(loading)} />}
       {activeTab === "programs" && renderPrograms()}
       {activeTab === "categories" && renderCategories()}
       {activeTab === "topics" && renderTopics()}

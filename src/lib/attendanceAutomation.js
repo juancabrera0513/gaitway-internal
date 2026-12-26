@@ -1,5 +1,8 @@
 import { supabase } from "./supabaseClient";
 
+import { fetchCompleteReadOnlyTable } from "./supabaseReadPagination";
+import { hasPendingClockTime } from "./afterSchedule";
+
 const ABSENCE_CATCH_UP_DAYS = 30;
 
 function toLocalDateString(date = new Date()) {
@@ -133,9 +136,19 @@ export async function autoMarkAbsencesForEndedShifts() {
     )
   );
 
+  // A clock out awaiting review has no finalized attendance yet.
+  const { data: pending, error: pendingError } = await fetchCompleteReadOnlyTable({
+    client: supabase,
+    table: "participant_clock_sessions",
+    columns: "id,participant_id,clock_in_at,clock_out_at",
+    filters: [{ method: "in", column: "status", value: ["open", "needs_review"] }],
+    orderBy: [{ column: "id" }],
+  });
+  if (pendingError) return { success: false, createdCount: 0, error: pendingError };
+
   const rowsToMarkAbsent = endedScheduledRows.filter((row) => {
     const key = `${row.participant_id}:${row.scheduled_shift_id}`;
-    return !existingKeys.has(key);
+    return !existingKeys.has(key) && !hasPendingClockTime(row, pending);
   });
 
   if (rowsToMarkAbsent.length === 0) {

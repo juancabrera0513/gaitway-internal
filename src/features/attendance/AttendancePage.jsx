@@ -591,7 +591,8 @@ function AttendancePage() {
   }
 
   function formatServiceHourLabel(row) {
-    const category = row.service_categories?.name || "Service";
+    const category = (row.service_categories?.name || "Service") +
+      (row.auto_after_shift ? " (after schedule)" : "");
     const topic = row.lesson_topics?.name;
 
     if (topic) {

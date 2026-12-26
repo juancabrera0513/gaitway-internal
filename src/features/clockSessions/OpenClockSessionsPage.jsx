@@ -17,6 +17,7 @@ import {
   resolveEditedDateTime,
   toDatetimeLocal,
 } from "../../lib/minutePrecisionDateTime";
+import { useSessionAlerts, warningLabels } from "../../lib/useSessionAlerts";
 import Card from "../../components/ui/Card";
 import Button from "../../components/ui/Button";
 import Input from "../../components/ui/Input";
@@ -40,6 +41,8 @@ const emptyReviewForm = {
 
 function OpenClockSessionsPage() {
   const [sessions, setSessions] = useState([]);
+  const { alerts, failed } = useSessionAlerts(sessions);
+  const reviewCount = sessions.filter(s => s.status === "needs_review").length;
   const [statusFilter, setStatusFilter] = useState("open");
 
   const [selectedSession, setSelectedSession] = useState(null);
@@ -102,6 +105,7 @@ function OpenClockSessionsPage() {
         happy_score_out,
         status,
         close_reason,
+        automation_review,
         notes,
         created_at,
         participants (
@@ -557,11 +561,18 @@ function OpenClockSessionsPage() {
             onChange={(event) => setStatusFilter(event.target.value)}
           >
             <option value="open">Open</option>
-            <option value="needs_review">Needs Review</option>
+            <option value="needs_review">Needs Review ({reviewCount})</option>
             <option value="all">All</option>
           </Select>
         </div>
       </Card>
+
+      {failed && <p role="alert">Overdue alerts unavailable. Refresh to retry.</p>}
+      {reviewCount > 0 && statusFilter === "open" && (
+        <Button variant="secondary" onClick={() => setStatusFilter("needs_review")}>
+          View sessions needing review ({reviewCount})
+        </Button>
+      )}
 
       {selectedSession && (
         <div ref={closeFormRef}>
@@ -970,6 +981,10 @@ function OpenClockSessionsPage() {
                 </div>
               </div>
 
+              {alerts[session.id] && <Badge variant="danger">{alerts[session.id]}</Badge>}
+              {session.automation_review && (
+                <p><strong>{warningLabels[session.automation_review]}</strong> ? Verify the actual times before approving.</p>
+              )}
               {session.close_reason && (
                 <p className="muted">
                   <strong>Reason:</strong> {formatCloseReason(session.close_reason)}
