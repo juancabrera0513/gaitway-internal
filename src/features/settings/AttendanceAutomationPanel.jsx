@@ -54,10 +54,6 @@ export default function AttendanceAutomationPanel() {
   return (
     <Card>
       <h3>Attendance automation</h3>
-      <p className="muted">
-        At or above the limit, the whole session waits for staff review.
-        Early arrivals and gaps stay unassigned. No session closes automatically.
-      </p>
       {form && (
         <form onSubmit={save}>
           {choices.map(([key, label]) => (
